@@ -76,7 +76,7 @@ class PaymentController extends Controller
             'fee_type' => $validated['fee_type'],
             'description' => $fee['label'],
             'amount' => $fee['amount'],
-            'currency' => 'KES',
+            'currency' => 'TSH',
             'control_number' => $controlNumber,
             'method' => $validated['method'],
             'transaction_id' => $validated['method'] !== 'cash' ? Str::uuid() : null,
