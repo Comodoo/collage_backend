@@ -103,6 +103,14 @@ return [
                 'export' => 'Export reports',
             ],
         ],
+        'fees' => [
+            'label' => 'Fees',
+            'actions' => [
+                'create' => 'Create fee',
+                'update' => 'Edit fee',
+                'delete' => 'Delete fee',
+            ],
+        ],
         'settings' => [
             'label' => 'Settings (Fees & Credits)',
             'actions' => [

@@ -25,7 +25,6 @@ class AuthController extends Controller
             'phone' => 'nullable|string|max:20',
             'date_of_birth' => 'nullable|date',
             'gender' => 'nullable|in:male,female,other',
-            'role' => 'nullable|in:student,instructor,admin,accountant,operations',
         ]);
 
         $user = User::create([
@@ -36,7 +35,8 @@ class AuthController extends Controller
             'phone' => $request->phone,
             'date_of_birth' => $request->date_of_birth,
             'gender' => $request->gender ?? 'other',
-            'role' => $request->role ?? 'student',
+            // Public sign-up only creates students. Staff are created by an administrator.
+            'role' => 'student',
         ]);
 
         $token = $user->createToken('auth_token')->plainTextToken;
@@ -95,6 +95,30 @@ class AuthController extends Controller
             'permissions' => $this->permissions->codesFor($request->user()),
             'can_access_admin_panel' => $this->permissions->canAccessAdminPanel($request->user()),
         ]);
+    }
+
+    public function changePassword(Request $request)
+    {
+        $request->validate([
+            'current_password' => 'required|string',
+            'password' => 'required|string|min:8|confirmed|different:current_password',
+        ]);
+
+        $user = $request->user();
+
+        if (!Hash::check($request->current_password, $user->password)) {
+            throw ValidationException::withMessages([
+                'current_password' => ['The current password is incorrect.'],
+            ]);
+        }
+
+        $user->update(['password' => Hash::make($request->password)]);
+
+        // Sign out every other session.
+        $currentId = $user->currentAccessToken()?->id;
+        $user->tokens()->when($currentId, fn ($query) => $query->where('id', '!=', $currentId))->delete();
+
+        return response()->json(['message' => 'Password changed successfully']);
     }
 
     public function updateProfile(Request $request)

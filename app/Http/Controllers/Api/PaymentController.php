@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Mail\PaymentReceipt;
 use App\Models\Payment;
 use App\Models\Registration;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 
 class PaymentController extends Controller
 {
@@ -66,42 +68,40 @@ class PaymentController extends Controller
 
         $fee = $feeConfig[$validated['fee_type']] ?? ['label' => 'Other Fee', 'amount' => 1000];
 
-        // Generate unique control number
-        $controlNumber = 'CN' . now()->year . str_pad(random_int(1, 999999), 6, '0', STR_PAD_LEFT);
+        // Nothing here is proof of payment, so the result is always pending until
+        // someone with payments.verify confirms the money was received.
+        [$payment, $created] = DB::transaction(function () use ($validated, $registration, $fee) {
+            // Pay the existing bill if there is one, instead of adding a second record.
+            $bill = Payment::where('registration_id', $registration->id)
+                ->where('fee_type', $validated['fee_type'])
+                ->where('status', 'pending')
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->first();
 
-        // Create pending payment
-        $payment = Payment::create([
-            'registration_id' => $validated['registration_id'],
-            'student_id' => $registration->user_id,
-            'fee_type' => $validated['fee_type'],
-            'description' => $fee['label'],
-            'amount' => $fee['amount'],
-            'currency' => 'TSH',
-            'control_number' => $controlNumber,
-            'method' => $validated['method'],
-            'transaction_id' => $validated['method'] !== 'cash' ? Str::uuid() : null,
-            'status' => 'pending',
-        ]);
+            if ($bill) {
+                $bill->update(['method' => $validated['method']]);
 
-        // Simulate payment processing for non-cash methods
-        if (in_array($validated['method'], ['mpesa', 'card', 'bank_transfer'])) {
-            // In production, integrate with actual payment gateways
-            // For now, simulate success
-            $payment->update([
-                'status' => 'completed',
-                'paid_at' => now(),
-            ]);
-
-            // Update registration status if registration fee paid
-            if ($validated['fee_type'] === 'registration_fee') {
-                $registration->update(['status' => 'payment_completed']);
+                return [$bill, false];
             }
-        }
+
+            return [Payment::create([
+                'registration_id' => $registration->id,
+                'student_id' => $registration->user_id,
+                'fee_type' => $validated['fee_type'],
+                'description' => $fee['label'],
+                'amount' => $fee['amount'],
+                'currency' => 'TSH',
+                'control_number' => 'CN' . now()->year . str_pad(random_int(1, 999999), 6, '0', STR_PAD_LEFT),
+                'method' => $validated['method'],
+                'status' => 'pending',
+            ]), true];
+        });
 
         return response()->json([
-            'message' => 'Payment processed successfully',
+            'message' => 'Payment submitted and awaiting verification',
             'payment' => $payment,
-        ], 201);
+        ], $created ? 201 : 200);
     }
 
     public function show(Request $request, $id)
@@ -124,18 +124,24 @@ class PaymentController extends Controller
 
         $payment = Payment::findOrFail($id);
 
-        if ($payment->method !== 'cash' && $payment->method !== 'bank_transfer') {
-            return response()->json(['message' => 'Only cash or bank transfer payments can be verified manually'], 400);
+        // Conditional update, so a payment can only be approved once, even if
+        // two requests arrive at the same time.
+        $approved = Payment::whereKey($payment->id)
+            ->where('status', 'pending')
+            ->update([
+                'status' => 'completed',
+                'paid_at' => now(),
+                'processed_by' => $request->user()->id,
+            ]);
+
+        if (!$approved) {
+            return response()->json(['message' => 'Only pending payments can be approved'], 422);
         }
 
-        $payment->update([
-            'status' => 'completed',
-            'paid_at' => now(),
-            'processed_by' => $request->user()->id,
-        ]);
+        $payment->refresh();
 
-        // Update registration status if registration fee paid
-        if ($payment->fee_type === 'registration_fee') {
+        // Move a pending registration forward; never move a reviewed one back.
+        if ($payment->fee_type === 'registration_fee' && $payment->registration->status === 'pending') {
             $payment->registration->update(['status' => 'payment_completed']);
         }
 
@@ -143,6 +149,31 @@ class PaymentController extends Controller
             'message' => 'Cash payment verified successfully',
             'payment' => $payment,
         ]);
+    }
+
+    public function sendReceipt($id)
+    {
+        $payment = Payment::with('registration')->findOrFail($id);
+
+        if ($payment->status !== 'completed') {
+            return response()->json(['message' => 'A receipt can only be sent for a completed payment'], 422);
+        }
+
+        $email = $payment->registration?->email;
+
+        if (!$email) {
+            return response()->json(['message' => 'This student has no email address'], 422);
+        }
+
+        try {
+            Mail::to($email)->send(new PaymentReceipt($payment));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return response()->json(['message' => 'The receipt could not be sent. Check the mail server settings.'], 502);
+        }
+
+        return response()->json(['message' => "Receipt sent to {$email}"]);
     }
 
     public function getPaymentsByRegistration(Request $request, $registrationId)

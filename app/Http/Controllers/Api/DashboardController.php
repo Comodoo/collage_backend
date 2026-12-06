@@ -10,6 +10,13 @@ use Illuminate\Http\Request;
 
 class DashboardController extends Controller
 {
+    public function accountantStats()
+    {
+        return response()->json([
+            'totalStudents' => User::where('role', 'student')->count(),
+        ]);
+    }
+
     public function stats(Request $request)
     {
         if (!$request->user() || !$request->user()->canAction('dashboard', 'view')) {

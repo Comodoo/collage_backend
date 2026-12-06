@@ -61,6 +61,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('auth')->group(function () {
         Route::get('/profile', [AuthController::class, 'user']);
         Route::put('/profile', [AuthController::class, 'updateProfile']);
+        Route::post('/password', [AuthController::class, 'changePassword'])->middleware('throttle:6,1');
         Route::post('/logout', [AuthController::class, 'logout']);
     });
 
@@ -70,9 +71,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/programs/{id}', [ProgramController::class, 'update'])->middleware('permission:programs.update');
     Route::delete('/programs/{id}', [ProgramController::class, 'destroy'])->middleware('permission:programs.delete');
 
-    Route::post('/fees', [FeeController::class, 'store'])->middleware('permission:settings.update');
-    Route::put('/fees/{id}', [FeeController::class, 'update'])->middleware('permission:settings.update');
-    Route::delete('/fees/{id}', [FeeController::class, 'destroy'])->middleware('permission:settings.update');
+    Route::post('/fees', [FeeController::class, 'store'])->middleware('permission:fees.create');
+    Route::put('/fees/{id}', [FeeController::class, 'update'])->middleware('permission:fees.update');
+    Route::delete('/fees/{id}', [FeeController::class, 'destroy'])->middleware('permission:fees.delete');
 
     Route::post('/departments', [ProgramController::class, 'storeDepartment'])->middleware('permission:programs.create');
     Route::put('/departments/{id}', [ProgramController::class, 'updateDepartment'])->middleware('permission:programs.update');
@@ -103,6 +104,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Admin Dashboard
     Route::get('/dashboard/stats', [DashboardController::class, 'stats'])->middleware('permission:dashboard.view');
+
+    Route::get('/dashboard/accountant-stats', [DashboardController::class, 'accountantStats'])->middleware('permission:payments.view');
 
     // Operations & Planning
     Route::get('/operations/dashboard', [OperationsDashboardController::class, 'index'])->middleware('permission:inventory.view');
@@ -253,6 +256,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/payments', [PaymentController::class, 'store']);
     Route::get('/payments/{id}', [PaymentController::class, 'show']);
     Route::post('/payments/{id}/verify-cash', [PaymentController::class, 'verifyCashPayment'])->middleware('permission:payments.verify');
+    Route::post('/payments/{id}/send-receipt', [PaymentController::class, 'sendReceipt'])->middleware(['permission:payments.verify', 'throttle:20,1']);
     Route::get('/registrations/{registrationId}/payments', [PaymentController::class, 'getPaymentsByRegistration']);
 
     // Exam Results

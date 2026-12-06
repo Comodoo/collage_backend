@@ -40,6 +40,7 @@ class RolePermissionSeeder extends Seeder
             'dashboard'     => ['view'],
             'registrations' => ['view'],
             'payments'      => ['view', 'verify'],
+            'fees'          => ['create', 'update', 'delete'],
             'reports'       => ['view'],
         ],
         'OPERATIONS_PLANNER' => [
