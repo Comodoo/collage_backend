@@ -195,6 +195,7 @@ class RegistrationController extends Controller
             'message' => 'Registration approved successfully',
             'registration' => $registration->fresh(),
             'login_created' => $result['login_created'],
+            'login_email' => $result['login_email'],
         ]);
     }
 
@@ -415,6 +416,7 @@ class RegistrationController extends Controller
                     $extra = [
                         'registration_number' => $registration->fresh()->registration_number,
                         'email' => $registration->email,
+                        'login_email' => $outcome['login_email'],
                         'login_created' => $outcome['login_created'],
                     ];
                 } elseif ($validated['action'] === 'reject') {
@@ -448,7 +450,7 @@ class RegistrationController extends Controller
      * them a registration number and generate their first-semester bills.
      * Throws DomainException for problems the admin can fix.
      *
-     * @return array{login_created: bool}
+     * @return array{login_created: bool, login_email: string}
      */
     private function approveOne(Registration $registration): array
     {
@@ -457,23 +459,35 @@ class RegistrationController extends Controller
         }
 
         $missing = [];
-        foreach (['first_name' => 'first name', 'last_name' => 'last name', 'email' => 'email', 'program_id' => 'program'] as $field => $label) {
+        foreach (['first_name' => 'first name', 'last_name' => 'last name', 'program_id' => 'program'] as $field => $label) {
             if (blank($registration->{$field})) {
                 $missing[] = $label;
             }
+        }
+        // The student signs in with their email, or with an address generated from their registration number.
+        if (blank($registration->email) && blank($registration->registration_number)) {
+            $missing[] = 'email (or a registration number to sign in with)';
         }
         if ($missing) {
             throw new \DomainException('Missing required information: ' . implode(', ', $missing) . '.');
         }
 
-        return DB::transaction(function () use ($registration) {
+        $generatedLogin = blank($registration->email);
+        $loginEmail = $generatedLogin ? $this->loginEmailFromRegistrationNumber($registration->registration_number) : $registration->email;
+
+        return DB::transaction(function () use ($registration, $loginEmail, $generatedLogin) {
             $loginCreated = false;
 
             if (!$registration->user_id) {
-                $user = User::where('email', $registration->email)->first();
+                $user = User::where('email', $loginEmail)->first();
 
                 if ($user && $user->role !== 'student') {
-                    throw new \DomainException("{$registration->email} already belongs to a staff account.");
+                    throw new \DomainException("{$loginEmail} already belongs to a staff account.");
+                }
+
+                // A generated address must belong to exactly one student.
+                if ($user && $generatedLogin && Registration::where('user_id', $user->id)->where('id', '!=', $registration->id)->exists()) {
+                    throw new \DomainException("The sign-in {$loginEmail} is already used by another student. Give this student an email instead.");
                 }
 
                 if (!$user) {
@@ -482,7 +496,7 @@ class RegistrationController extends Controller
                     $user = User::create([
                         'first_name' => $registration->first_name,
                         'last_name' => $registration->last_name,
-                        'email' => $registration->email,
+                        'email' => $loginEmail,
                         'password' => self::DEFAULT_STUDENT_PASSWORD,
                         'must_change_password' => true,
                         'role' => 'student',
@@ -514,8 +528,16 @@ class RegistrationController extends Controller
                 $this->generateSemesterOneBills($registration);
             }
 
-            return ['login_created' => $loginCreated];
+            return ['login_created' => $loginCreated, 'login_email' => $loginEmail];
         });
+    }
+
+    /** NS1819/0046/2019 -> ns1819-0046-2019@<student_login_domain> */
+    private function loginEmailFromRegistrationNumber(string $registrationNumber): string
+    {
+        $local = trim(preg_replace('/[^a-z0-9]+/', '-', Str::lower($registrationNumber)), '-');
+
+        return $local . '@' . config('app.student_login_domain');
     }
 
     private function rejectOne(Registration $registration, string $reason): void

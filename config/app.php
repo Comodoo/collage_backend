@@ -40,6 +40,13 @@ return [
     'timezone' => 'UTC',
 
     /*
+     * Domain used to build sign-in addresses for students who have no email,
+     * e.g. ns1819-0046-2019@students.zanmetro.invalid. ".invalid" is reserved
+     * and can never belong to anyone, so these are logins, not mailboxes.
+     */
+    'student_login_domain' => env('STUDENT_LOGIN_DOMAIN', 'students.zanmetro.invalid'),
+
+    /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration
     |--------------------------------------------------------------------------
