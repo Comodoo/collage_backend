@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AcademicQualification;
 use App\Models\Document;
+use App\Models\ExamResult;
 use App\Models\Payment;
 use App\Models\Program;
 use App\Models\Registration;
@@ -555,19 +556,32 @@ class RegistrationController extends Controller
 
     private function deleteOne(Registration $registration): void
     {
-        if ($registration->status === 'approved') {
-            throw new \DomainException('A registered student cannot be deleted.');
+        // Money and grades are records, not data to clean up: they block deletion.
+        if ($registration->payments()->where('status', 'completed')->exists()) {
+            throw new \DomainException('This student has completed payments, which are financial records, so they cannot be deleted.');
         }
 
-        if ($registration->payments()->where('status', 'completed')->exists()) {
-            throw new \DomainException('This registration has completed payments and cannot be deleted.');
+        if ($registration->user_id && ExamResult::where('student_id', $registration->user_id)->exists()) {
+            throw new \DomainException('This student has exam results, which are academic records, so they cannot be deleted.');
         }
 
         // Only this registration's own files; never a whole folder keyed by id.
         $files = $registration->documents()->pluck('file_path')->filter()->all();
 
         DB::transaction(function () use ($registration) {
-            $registration->delete(); // qualifications, payments and documents cascade
+            $userId = $registration->user_id;
+
+            $registration->delete(); // qualifications, unpaid bills and documents cascade
+
+            // Remove the student's login too, but only when it is a student account
+            // that no other registration uses (never staff, never a shared account).
+            if ($userId) {
+                $user = User::find($userId);
+                if ($user && $user->role === 'student' && !Registration::where('user_id', $userId)->exists()) {
+                    $user->tokens()->delete();
+                    $user->delete();
+                }
+            }
         });
 
         Storage::disk('local')->delete($files);
