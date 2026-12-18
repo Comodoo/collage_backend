@@ -12,6 +12,7 @@ class Registration extends Model
     protected $fillable = [
         'user_id',
         'registration_number',
+        'college_exam_number',
         'first_name',
         'last_name',
         'date_of_birth',

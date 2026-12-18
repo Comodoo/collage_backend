@@ -233,6 +233,8 @@ class RegistrationController extends Controller
         $validated = $request->validate([
             'first_name' => 'sometimes|nullable|string|max:255',
             'last_name' => 'sometimes|nullable|string|max:255',
+            'registration_number' => ['sometimes', 'nullable', 'string', 'max:255', \Illuminate\Validation\Rule::unique('registrations', 'registration_number')->ignore($registration->id)],
+            'college_exam_number' => 'sometimes|nullable|string|max:255',
             'date_of_birth' => 'sometimes|nullable|date',
             'gender' => 'sometimes|nullable|in:male,female,other',
             'national_id' => 'sometimes|nullable|string|max:255',
@@ -303,6 +305,9 @@ class RegistrationController extends Controller
         $seenEmails = Registration::whereNotNull('email')->pluck('email')->map(fn ($e) => Str::lower($e))->flip()->all();
         $seenIds = Registration::whereNotNull('national_id')->pluck('national_id')->map(fn ($n) => Str::lower($n))->flip()->all();
 
+        $seenRegNos = Registration::whereNotNull('registration_number')->pluck('registration_number')->map(fn ($n) => Str::lower($n))->flip()->all();
+        $seenExamNos = Registration::whereNotNull('college_exam_number')->pluck('college_exam_number')->map(fn ($n) => Str::lower($n))->flip()->all();
+
         $batch = 'IMP-' . now()->format('YmdHis');
         $created = [];
         $skipped = [];
@@ -322,6 +327,8 @@ class RegistrationController extends Controller
 
                 $email = $data['email'] ? Str::lower($data['email']) : null;
                 $nid = $data['national_id'] ? Str::lower($data['national_id']) : null;
+                $regNo = $data['registration_number'] ? Str::lower($data['registration_number']) : null;
+                $examNo = $data['college_exam_number'] ? Str::lower($data['college_exam_number']) : null;
 
                 if ($email && isset($seenEmails[$email])) {
                     $skipped[] = ['row' => $rowNumber, 'reason' => "Email {$data['email']} is already registered or repeated in the file"];
@@ -329,6 +336,15 @@ class RegistrationController extends Controller
                 }
                 if ($nid && isset($seenIds[$nid])) {
                     $skipped[] = ['row' => $rowNumber, 'reason' => "National ID {$data['national_id']} is already registered or repeated in the file"];
+                    continue;
+                }
+
+                if ($regNo && isset($seenRegNos[$regNo])) {
+                    $skipped[] = ['row' => $rowNumber, 'reason' => "Registration number {$data['registration_number']} already exists or is repeated in the file"];
+                    continue;
+                }
+                if ($examNo && isset($seenExamNos[$examNo])) {
+                    $skipped[] = ['row' => $rowNumber, 'reason' => "College exam number {$data['college_exam_number']} already exists or is repeated in the file"];
                     continue;
                 }
 
@@ -340,6 +356,8 @@ class RegistrationController extends Controller
 
                 if ($email) $seenEmails[$email] = true;
                 if ($nid) $seenIds[$nid] = true;
+                if ($regNo) $seenRegNos[$regNo] = true;
+                if ($examNo) $seenExamNos[$examNo] = true;
 
                 $created[] = ['row' => $rowNumber, 'id' => $registration->id];
             }
@@ -485,7 +503,8 @@ class RegistrationController extends Controller
 
             $registration->fill([
                 'status' => 'approved',
-                'registration_number' => $this->nextRegistrationNumber(),
+                // A number supplied at import (e.g. NACTE) is kept; otherwise one is generated.
+                'registration_number' => $registration->registration_number ?: $this->nextRegistrationNumber(),
                 'approved_at' => now(),
                 'reviewed_at' => now(),
                 'submitted_at' => $registration->submitted_at ?? now(),
@@ -624,6 +643,8 @@ class RegistrationController extends Controller
         return [
             'first_name' => $text('first_name'),
             'last_name' => $text('last_name'),
+            'registration_number' => $text('registration_number'),
+            'college_exam_number' => $text('college_exam_number'),
             'email' => $email('email'),
             'phone' => $text('phone'),
             'gender' => $choice('gender', ['male' => 'male', 'm' => 'male', 'female' => 'female', 'f' => 'female', 'other' => 'other']),
