@@ -247,7 +247,11 @@ Route::middleware('auth:sanctum')->group(function () {
     // Registrations
     Route::get('/registrations', [RegistrationController::class, 'index']);
     Route::post('/registrations', [RegistrationController::class, 'store']);
+    Route::post('/registrations/bulk-import', [RegistrationController::class, 'bulkImport'])->middleware('permission:registrations.create');
+    Route::post('/registrations/bulk-action', [RegistrationController::class, 'bulkAction'])->middleware('permission:registrations.approve');
     Route::get('/registrations/{id}', [RegistrationController::class, 'show']);
+    Route::put('/registrations/{id}', [RegistrationController::class, 'update'])->middleware('permission:registrations.update');
+    Route::delete('/registrations/{id}', [RegistrationController::class, 'destroy'])->middleware('permission:registrations.delete');
     Route::post('/registrations/{id}/approve', [RegistrationController::class, 'approve'])->middleware('permission:registrations.approve');
     Route::post('/registrations/{id}/reject', [RegistrationController::class, 'reject'])->middleware('permission:registrations.reject');
 

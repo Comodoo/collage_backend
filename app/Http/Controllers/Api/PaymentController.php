@@ -140,11 +140,6 @@ class PaymentController extends Controller
 
         $payment->refresh();
 
-        // Move a pending registration forward; never move a reviewed one back.
-        if ($payment->fee_type === 'registration_fee' && $payment->registration->status === 'pending') {
-            $payment->registration->update(['status' => 'payment_completed']);
-        }
-
         return response()->json([
             'message' => 'Cash payment verified successfully',
             'payment' => $payment,

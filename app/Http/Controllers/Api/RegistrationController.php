@@ -8,18 +8,26 @@ use App\Models\Document;
 use App\Models\Payment;
 use App\Models\Program;
 use App\Models\Registration;
+use App\Models\User;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 
 class RegistrationController extends Controller
 {
+    private const DEFAULT_STUDENT_PASSWORD = 'Zanmetro@27';
+
     public function index(Request $request)
     {
         $query = Registration::with(['academicQualifications', 'payments', 'documents']);
 
         if ($request->has('status')) {
             $query->where('status', $request->status);
+        } elseif (!$request->boolean('include_drafts')) {
+            // Imported drafts are admin working data, not students yet.
+            $query->where('status', '!=', 'draft');
         }
 
         if ($request->user()->isStudent()) {
@@ -134,42 +142,7 @@ class RegistrationController extends Controller
                 }
             }
 
-            // Auto-generate Semester 1 Bills from the configured Fees table
-            $applicableFees = \App\Models\Fee::where('is_active', true)
-                ->where(function($query) use ($registration) {
-                    $query->whereNull('program_id')
-                          ->orWhere('program_id', $registration->program_id);
-                })
-                ->get();
-
-            foreach ($applicableFees as $feeModel) {
-                // Generate a bill if semester 1 amount is greater than 0
-                if ($feeModel->semester_1_amount > 0) {
-                    $controlNumber = 'CN' . now()->year . str_pad(random_int(1, 999999), 6, '0', STR_PAD_LEFT);
-                    
-                    // Map fee type logic based on name and type
-                    $feeType = 'other';
-                    $typeLower = strtolower($feeModel->type);
-                    $nameLower = strtolower($feeModel->name);
-                    
-                    if (str_contains($typeLower, 'tuition') || str_contains($nameLower, 'tuition')) $feeType = 'tuition_fee';
-                    else if (str_contains($nameLower, 'registration')) $feeType = 'registration_fee';
-                    else if (str_contains($typeLower, 'accommodation') || str_contains($typeLower, 'hostel') || str_contains($nameLower, 'accomodation')) $feeType = 'hostel_fee';
-                    else if (str_contains($typeLower, 'examination') || str_contains($nameLower, 'examination')) $feeType = 'examination_fee';
-                    
-                    Payment::create([
-                        'registration_id' => $registration->id,
-                        'student_id' => $registration->user_id,
-                        'fee_type' => $feeType,
-                        'description' => $feeModel->name . ' (Semester 1)',
-                        'amount' => $feeModel->semester_1_amount,
-                        'currency' => $feeModel->currency ?? 'TSH',
-                        'control_number' => $controlNumber,
-                        'method' => 'bank_transfer', // Default pending method
-                        'status' => 'pending',
-                    ]);
-                }
-            }
+            $this->generateSemesterOneBills($registration);
 
             DB::commit();
 
@@ -201,6 +174,7 @@ class RegistrationController extends Controller
         return response()->json($registration);
     }
 
+
     public function approve(Request $request, $id)
     {
         if (!$request->user()->isAdmin() && !$request->user()->isAccountant()) {
@@ -209,26 +183,19 @@ class RegistrationController extends Controller
 
         $registration = Registration::findOrFail($id);
 
-        $registrationNumber = 'ZMS-' . date('y') . '-01-' . str_pad(Registration::count() + 1, 4, '0', STR_PAD_LEFT);
-
-        DB::beginTransaction();
         try {
-            $registration->update([
-                'status' => 'approved',
-                'registration_number' => $registrationNumber,
-                'approved_at' => now(),
-            ]);
-
-            DB::commit();
-
-            return response()->json([
-                'message' => 'Registration approved successfully',
-                'registration' => $registration,
-            ]);
+            $result = $this->approveOne($registration);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
         } catch (\Exception $e) {
-            DB::rollBack();
             return response()->json(['message' => 'Failed to approve registration', 'error' => $e->getMessage()], 500);
         }
+
+        return response()->json([
+            'message' => 'Registration approved successfully',
+            'registration' => $registration->fresh(),
+            'login_created' => $result['login_created'],
+        ]);
     }
 
     public function reject(Request $request, $id)
@@ -243,15 +210,437 @@ class RegistrationController extends Controller
 
         $registration = Registration::findOrFail($id);
 
-        $registration->update([
-            'status' => 'rejected',
-            'rejection_reason' => $validated['reason'],
-            'reviewed_at' => now(),
-        ]);
+        try {
+            $this->rejectOne($registration, $validated['reason']);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
 
         return response()->json([
             'message' => 'Registration rejected',
             'registration' => $registration,
         ]);
+    }
+
+    /**
+     * Edit any registration field. Every field is optional and may be cleared;
+     * status is deliberately not editable here (use approve / reject).
+     */
+    public function update(Request $request, $id)
+    {
+        $registration = Registration::findOrFail($id);
+
+        $validated = $request->validate([
+            'first_name' => 'sometimes|nullable|string|max:255',
+            'last_name' => 'sometimes|nullable|string|max:255',
+            'date_of_birth' => 'sometimes|nullable|date',
+            'gender' => 'sometimes|nullable|in:male,female,other',
+            'national_id' => 'sometimes|nullable|string|max:255',
+            'national_id_type' => 'sometimes|nullable|in:passport,national_id,birth_certificate',
+            'national_id_expiry_date' => 'sometimes|nullable|date',
+            'phone' => 'sometimes|nullable|string|max:255',
+            'email' => 'sometimes|nullable|email|max:255',
+            'address' => 'sometimes|nullable|string|max:255',
+            'city' => 'sometimes|nullable|string|max:255',
+            'country' => 'sometimes|nullable|string|max:255',
+            'program_id' => 'sometimes|nullable|exists:programs,id',
+            'intake' => 'sometimes|nullable|string|max:255',
+            'study_mode' => 'sometimes|nullable|in:full_time,part_time,distance_learning',
+            'guardian_name' => 'sometimes|nullable|string|max:255',
+            'guardian_phone' => 'sometimes|nullable|string|max:255',
+            'guardian_email' => 'sometimes|nullable|email|max:255',
+            'guardian_relationship' => 'sometimes|nullable|string|max:255',
+            'guardian_address' => 'sometimes|nullable|string|max:255',
+        ]);
+
+        if (array_key_exists('program_id', $validated)) {
+            $program = $validated['program_id'] ? Program::with('department')->find($validated['program_id']) : null;
+            $validated['program_name'] = $program?->name;
+            $validated['department'] = $program?->department?->name;
+        }
+
+        $registration->update($validated);
+
+        return response()->json([
+            'message' => 'Registration updated',
+            'registration' => $registration->fresh(['academicQualifications', 'payments', 'documents']),
+        ]);
+    }
+
+    public function destroy(Request $request, $id)
+    {
+        $registration = Registration::findOrFail($id);
+
+        try {
+            $this->deleteOne($registration);
+        } catch (\DomainException $e) {
+            return response()->json(['message' => $e->getMessage()], 422);
+        }
+
+        return response()->json(['message' => 'Registration deleted']);
+    }
+
+    /**
+     * Bulk import: every row becomes a `draft`. Nothing is required, so a
+     * sparse spreadsheet imports fine and missing values stay null for the
+     * admin to complete one by one. Rows that duplicate an existing
+     * registration (same email or national ID) are skipped and reported.
+     */
+    public function bulkImport(Request $request)
+    {
+        $request->validate([
+            'rows' => 'required|array|min:1|max:1000',
+            'rows.*' => 'array',
+        ]);
+
+        $programs = Program::with('department')->get();
+        $programIndex = [];
+        foreach ($programs as $program) {
+            $programIndex[Str::lower(trim((string) $program->code))] = $program;
+            $programIndex[Str::lower(trim((string) $program->name))] = $program;
+        }
+
+        $seenEmails = Registration::whereNotNull('email')->pluck('email')->map(fn ($e) => Str::lower($e))->flip()->all();
+        $seenIds = Registration::whereNotNull('national_id')->pluck('national_id')->map(fn ($n) => Str::lower($n))->flip()->all();
+
+        $batch = 'IMP-' . now()->format('YmdHis');
+        $created = [];
+        $skipped = [];
+
+        DB::beginTransaction();
+
+        try {
+            foreach ($request->input('rows') as $index => $raw) {
+                $rowNumber = (int) ($raw['_row'] ?? $index + 2);
+                $data = $this->normalizeImportRow($raw, $programIndex);
+
+                $hasContent = collect($data)->except(['program_id', 'program_name', 'department'])->filter()->isNotEmpty();
+                if (!$hasContent) {
+                    $skipped[] = ['row' => $rowNumber, 'reason' => 'Row is empty'];
+                    continue;
+                }
+
+                $email = $data['email'] ? Str::lower($data['email']) : null;
+                $nid = $data['national_id'] ? Str::lower($data['national_id']) : null;
+
+                if ($email && isset($seenEmails[$email])) {
+                    $skipped[] = ['row' => $rowNumber, 'reason' => "Email {$data['email']} is already registered or repeated in the file"];
+                    continue;
+                }
+                if ($nid && isset($seenIds[$nid])) {
+                    $skipped[] = ['row' => $rowNumber, 'reason' => "National ID {$data['national_id']} is already registered or repeated in the file"];
+                    continue;
+                }
+
+                $registration = Registration::create($data + [
+                    'user_id' => null,
+                    'status' => 'draft',
+                    'import_batch' => $batch,
+                ]);
+
+                if ($email) $seenEmails[$email] = true;
+                if ($nid) $seenIds[$nid] = true;
+
+                $created[] = ['row' => $rowNumber, 'id' => $registration->id];
+            }
+
+            DB::commit();
+        } catch (\Exception $e) {
+            DB::rollBack();
+            return response()->json(['message' => 'Import failed, nothing was saved', 'error' => $e->getMessage()], 500);
+        }
+
+        return response()->json([
+            'message' => count($created) . ' student(s) saved as drafts',
+            'batch' => $batch,
+            'created' => count($created),
+            'skipped' => $skipped,
+        ], 201);
+    }
+
+    /**
+     * Apply one action to many registrations. Each id succeeds or fails on its
+     * own, so one bad row never blocks the rest.
+     */
+    public function bulkAction(Request $request)
+    {
+        $validated = $request->validate([
+            'action' => 'required|in:approve,reject,delete',
+            'ids' => 'required|array|min:1|max:200',
+            'ids.*' => 'integer',
+            'reason' => 'required_if:action,reject|nullable|string|min:5',
+        ]);
+
+        // The route only checks approve; reject and delete need their own permission.
+        $user = $request->user();
+        $needed = ['approve' => 'approve', 'reject' => 'reject', 'delete' => 'delete'][$validated['action']];
+        if (!$user->isAdmin() && !app(\App\Services\PermissionService::class)->can($user, 'registrations', $needed)) {
+            return response()->json(['message' => "Missing permission: registrations.{$needed}."], 403);
+        }
+
+        $results = [];
+
+        foreach (Registration::whereIn('id', $validated['ids'])->orderBy('id')->get() as $registration) {
+            $name = trim("{$registration->first_name} {$registration->last_name}") ?: "Registration #{$registration->id}";
+
+            try {
+                $extra = [];
+
+                if ($validated['action'] === 'approve') {
+                    $outcome = $this->approveOne($registration);
+                    $extra = [
+                        'registration_number' => $registration->fresh()->registration_number,
+                        'email' => $registration->email,
+                        'login_created' => $outcome['login_created'],
+                    ];
+                } elseif ($validated['action'] === 'reject') {
+                    $this->rejectOne($registration, $validated['reason']);
+                } else {
+                    $this->deleteOne($registration);
+                }
+
+                $results[] = ['id' => $registration->id, 'name' => $name, 'ok' => true] + $extra;
+            } catch (\DomainException $e) {
+                $results[] = ['id' => $registration->id, 'name' => $name, 'ok' => false, 'message' => $e->getMessage()];
+            } catch (\Exception $e) {
+                $results[] = ['id' => $registration->id, 'name' => $name, 'ok' => false, 'message' => 'Unexpected error: ' . $e->getMessage()];
+            }
+        }
+
+        $succeeded = collect($results)->where('ok', true)->count();
+
+        return response()->json([
+            'message' => "{$succeeded} of " . count($results) . ' completed',
+            'results' => $results,
+        ]);
+    }
+
+    // ------------------------------------------------------------------
+    // Shared workflow steps
+    // ------------------------------------------------------------------
+
+    /**
+     * Register a draft or pending student: make sure they have a login, give
+     * them a registration number and generate their first-semester bills.
+     * Throws DomainException for problems the admin can fix.
+     *
+     * @return array{login_created: bool}
+     */
+    private function approveOne(Registration $registration): array
+    {
+        if (!in_array($registration->status, ['draft', 'pending'], true)) {
+            throw new \DomainException("Only draft or pending registrations can be approved (this one is {$registration->status}).");
+        }
+
+        $missing = [];
+        foreach (['first_name' => 'first name', 'last_name' => 'last name', 'email' => 'email', 'program_id' => 'program'] as $field => $label) {
+            if (blank($registration->{$field})) {
+                $missing[] = $label;
+            }
+        }
+        if ($missing) {
+            throw new \DomainException('Missing required information: ' . implode(', ', $missing) . '.');
+        }
+
+        return DB::transaction(function () use ($registration) {
+            $loginCreated = false;
+
+            if (!$registration->user_id) {
+                $user = User::where('email', $registration->email)->first();
+
+                if ($user && $user->role !== 'student') {
+                    throw new \DomainException("{$registration->email} already belongs to a staff account.");
+                }
+
+                if (!$user) {
+                    // Shared default password for newly registered students; they can change it after logging in.
+                    $loginCreated = true;
+                    $user = User::create([
+                        'first_name' => $registration->first_name,
+                        'last_name' => $registration->last_name,
+                        'email' => $registration->email,
+                        'password' => self::DEFAULT_STUDENT_PASSWORD,
+                        'role' => 'student',
+                        'phone' => $registration->phone,
+                        'date_of_birth' => $registration->date_of_birth,
+                        'gender' => $registration->gender,
+                    ]);
+                }
+
+                $registration->user_id = $user->id;
+            }
+
+            if (blank($registration->program_name) && $registration->program_id) {
+                $program = Program::with('department')->find($registration->program_id);
+                $registration->program_name = $program?->name;
+                $registration->department = $program?->department?->name;
+            }
+
+            $registration->fill([
+                'status' => 'approved',
+                'registration_number' => $this->nextRegistrationNumber(),
+                'approved_at' => now(),
+                'reviewed_at' => now(),
+                'submitted_at' => $registration->submitted_at ?? now(),
+            ])->save();
+
+            if (!$registration->payments()->exists()) {
+                $this->generateSemesterOneBills($registration);
+            }
+
+            return ['login_created' => $loginCreated];
+        });
+    }
+
+    private function rejectOne(Registration $registration, string $reason): void
+    {
+        if (!in_array($registration->status, ['draft', 'pending'], true)) {
+            throw new \DomainException("Only draft or pending registrations can be rejected (this one is {$registration->status}).");
+        }
+
+        $registration->update([
+            'status' => 'rejected',
+            'rejection_reason' => $reason,
+            'reviewed_at' => now(),
+        ]);
+    }
+
+    private function deleteOne(Registration $registration): void
+    {
+        if ($registration->status === 'approved') {
+            throw new \DomainException('A registered student cannot be deleted.');
+        }
+
+        if ($registration->payments()->where('status', 'completed')->exists()) {
+            throw new \DomainException('This registration has completed payments and cannot be deleted.');
+        }
+
+        DB::transaction(function () use ($registration) {
+            $registration->delete(); // qualifications, payments and documents cascade
+        });
+
+        Storage::disk('local')->deleteDirectory('documents/' . $registration->id);
+    }
+
+    /** Next free ZMS-YY-01-NNNN number. Call inside a transaction. */
+    private function nextRegistrationNumber(): string
+    {
+        $prefix = 'ZMS-' . date('y') . '-01-';
+
+        $last = Registration::where('registration_number', 'like', $prefix . '%')
+            ->lockForUpdate()
+            ->orderByDesc('registration_number')
+            ->value('registration_number');
+
+        $next = $last ? ((int) substr($last, strlen($prefix))) + 1 : 1;
+
+        return $prefix . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
+    }
+
+    /** Auto-generate Semester 1 bills from the configured Fees table. */
+    private function generateSemesterOneBills(Registration $registration): void
+    {
+        $applicableFees = \App\Models\Fee::where('is_active', true)
+            ->where(function ($query) use ($registration) {
+                $query->whereNull('program_id')
+                      ->orWhere('program_id', $registration->program_id);
+            })
+            ->get();
+
+        foreach ($applicableFees as $feeModel) {
+            // Generate a bill if semester 1 amount is greater than 0
+            if ($feeModel->semester_1_amount > 0) {
+                $controlNumber = 'CN' . now()->year . str_pad(random_int(1, 999999), 6, '0', STR_PAD_LEFT);
+
+                // Map fee type logic based on name and type
+                $feeType = 'other';
+                $typeLower = strtolower($feeModel->type);
+                $nameLower = strtolower($feeModel->name);
+
+                if (str_contains($typeLower, 'tuition') || str_contains($nameLower, 'tuition')) $feeType = 'tuition_fee';
+                else if (str_contains($nameLower, 'registration')) $feeType = 'registration_fee';
+                else if (str_contains($typeLower, 'accommodation') || str_contains($typeLower, 'hostel') || str_contains($nameLower, 'accomodation')) $feeType = 'hostel_fee';
+                else if (str_contains($typeLower, 'examination') || str_contains($nameLower, 'examination')) $feeType = 'examination_fee';
+
+                Payment::create([
+                    'registration_id' => $registration->id,
+                    'student_id' => $registration->user_id,
+                    'fee_type' => $feeType,
+                    'description' => $feeModel->name . ' (Semester 1)',
+                    'amount' => $feeModel->semester_1_amount,
+                    'currency' => $feeModel->currency ?? 'TSH',
+                    'control_number' => $controlNumber,
+                    'method' => 'bank_transfer', // Default pending method
+                    'status' => 'pending',
+                ]);
+            }
+        }
+    }
+
+    /** Turn a loosely-typed spreadsheet row into registration columns; anything unusable becomes null. */
+    private function normalizeImportRow(array $raw, array $programIndex): array
+    {
+        $text = function ($key) use ($raw) {
+            $v = $raw[$key] ?? null;
+            if (is_array($v) || is_object($v)) return null;
+            $v = trim((string) $v);
+            return $v === '' ? null : Str::limit($v, 255, '');
+        };
+
+        $email = fn ($key) => ($v = $text($key)) && filter_var($v, FILTER_VALIDATE_EMAIL) ? Str::lower($v) : null;
+
+        $date = function ($key) use ($text) {
+            $v = $text($key);
+            if (!$v) return null;
+            try {
+                return Carbon::parse($v)->format('Y-m-d');
+            } catch (\Throwable $e) {
+                return null;
+            }
+        };
+
+        $choice = function ($key, array $map) use ($text) {
+            $v = $text($key);
+            if (!$v) return null;
+            $k = Str::lower(preg_replace('/[\s\-]+/', '_', $v));
+            return $map[$k] ?? null;
+        };
+
+        $program = null;
+        if ($p = $text('program')) {
+            $program = $programIndex[Str::lower($p)] ?? null;
+        }
+
+        return [
+            'first_name' => $text('first_name'),
+            'last_name' => $text('last_name'),
+            'email' => $email('email'),
+            'phone' => $text('phone'),
+            'gender' => $choice('gender', ['male' => 'male', 'm' => 'male', 'female' => 'female', 'f' => 'female', 'other' => 'other']),
+            'date_of_birth' => $date('date_of_birth'),
+            'national_id' => $text('national_id'),
+            'national_id_type' => $choice('national_id_type', [
+                'national_id' => 'national_id', 'nida' => 'national_id', 'id' => 'national_id',
+                'passport' => 'passport',
+                'birth_certificate' => 'birth_certificate',
+            ]),
+            'address' => $text('address'),
+            'city' => $text('city'),
+            'country' => $text('country'),
+            'program_id' => $program?->id,
+            'program_name' => $program?->name,
+            'department' => $program?->department?->name,
+            'intake' => $text('intake'),
+            'study_mode' => $choice('study_mode', [
+                'full_time' => 'full_time', 'fulltime' => 'full_time',
+                'part_time' => 'part_time', 'parttime' => 'part_time',
+                'distance_learning' => 'distance_learning', 'distance' => 'distance_learning',
+            ]),
+            'guardian_name' => $text('guardian_name'),
+            'guardian_phone' => $text('guardian_phone'),
+            'guardian_email' => $email('guardian_email'),
+            'guardian_relationship' => $text('guardian_relationship'),
+            'guardian_address' => $text('guardian_address'),
+        ];
     }
 }

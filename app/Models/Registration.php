@@ -35,6 +35,7 @@ class Registration extends Model
         'guardian_relationship',
         'guardian_address',
         'status',
+        'import_batch',
         'rejection_reason',
         'submitted_at',
         'approved_at',
@@ -72,6 +73,11 @@ class Registration extends Model
     public function documents()
     {
         return $this->hasMany(Document::class);
+    }
+
+    public function scopeDraft($query)
+    {
+        return $query->where('status', 'draft');
     }
 
     public function scopePending($query)
