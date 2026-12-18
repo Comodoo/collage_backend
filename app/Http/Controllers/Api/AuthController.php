@@ -106,6 +106,15 @@ class AuthController extends Controller
 
         $user = $request->user();
 
+        // Students do not manage their own passwords: the administration resets
+        // them. The only change a student can make is the one forced on them
+        // (first login, or after an admin reset).
+        if ($user->role === 'student' && !$user->must_change_password) {
+            return response()->json([
+                'message' => 'Your password is managed by the administration. Please contact the admissions office to have it reset.',
+            ], 403);
+        }
+
         if (!Hash::check($request->current_password, $user->password)) {
             throw ValidationException::withMessages([
                 'current_password' => ['The current password is incorrect.'],
