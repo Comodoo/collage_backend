@@ -380,7 +380,13 @@ class RegistrationController extends Controller
 
         $results = [];
 
-        foreach (Registration::whereIn('id', $validated['ids'])->orderBy('id')->get() as $registration) {
+        $registrations = Registration::whereIn('id', $validated['ids'])->orderBy('id')->get();
+
+        foreach (array_diff($validated['ids'], $registrations->pluck('id')->all()) as $missingId) {
+            $results[] = ['id' => $missingId, 'name' => "Registration #{$missingId}", 'ok' => false, 'message' => 'Not found (it may already have been deleted).'];
+        }
+
+        foreach ($registrations as $registration) {
             $name = trim("{$registration->first_name} {$registration->last_name}") ?: "Registration #{$registration->id}";
 
             try {
@@ -460,6 +466,7 @@ class RegistrationController extends Controller
                         'last_name' => $registration->last_name,
                         'email' => $registration->email,
                         'password' => self::DEFAULT_STUDENT_PASSWORD,
+                        'must_change_password' => true,
                         'role' => 'student',
                         'phone' => $registration->phone,
                         'date_of_birth' => $registration->date_of_birth,
@@ -515,11 +522,14 @@ class RegistrationController extends Controller
             throw new \DomainException('This registration has completed payments and cannot be deleted.');
         }
 
+        // Only this registration's own files; never a whole folder keyed by id.
+        $files = $registration->documents()->pluck('file_path')->filter()->all();
+
         DB::transaction(function () use ($registration) {
             $registration->delete(); // qualifications, payments and documents cascade
         });
 
-        Storage::disk('local')->deleteDirectory('documents/' . $registration->id);
+        Storage::disk('local')->delete($files);
     }
 
     /** Next free ZMS-YY-01-NNNN number. Call inside a transaction. */

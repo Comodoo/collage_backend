@@ -112,7 +112,10 @@ class AuthController extends Controller
             ]);
         }
 
-        $user->update(['password' => Hash::make($request->password)]);
+        $user->update([
+            'password' => Hash::make($request->password),
+            'must_change_password' => false,
+        ]);
 
         // Sign out every other session.
         $currentId = $user->currentAccessToken()?->id;

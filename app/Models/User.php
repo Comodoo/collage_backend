@@ -16,6 +16,7 @@ class User extends Authenticatable
         'last_name',
         'email',
         'password',
+        'must_change_password',
         'role',
         'phone',
         'date_of_birth',
@@ -30,6 +31,7 @@ class User extends Authenticatable
     protected $casts = [
         'email_verified_at' => 'datetime',
         'password' => 'hashed',
+        'must_change_password' => 'boolean',
         'date_of_birth' => 'date',
     ];
 

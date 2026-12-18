@@ -56,7 +56,7 @@ Route::get('/departments', [ProgramController::class, 'departments']);
 Route::get('/fees', [FeeController::class, 'index']);
 
 // Protected routes
-Route::middleware('auth:sanctum')->group(function () {
+Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     // Auth
     Route::prefix('auth')->group(function () {
         Route::get('/profile', [AuthController::class, 'user']);
