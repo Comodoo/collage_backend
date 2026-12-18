@@ -18,8 +18,6 @@ use Illuminate\Support\Str;
 
 class RegistrationController extends Controller
 {
-    private const DEFAULT_STUDENT_PASSWORD = 'Zanmetro@27';
-
     public function index(Request $request)
     {
         $query = Registration::with(['academicQualifications', 'payments', 'documents']);
@@ -498,7 +496,7 @@ class RegistrationController extends Controller
                         'first_name' => $registration->first_name,
                         'last_name' => $registration->last_name,
                         'email' => $loginEmail,
-                        'password' => self::DEFAULT_STUDENT_PASSWORD,
+                        'password' => User::DEFAULT_STUDENT_PASSWORD,
                         'must_change_password' => true,
                         'role' => 'student',
                         'phone' => $registration->phone,

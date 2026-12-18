@@ -244,6 +244,9 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::post('/proposals/{id}/publish', [ProposalController::class, 'publish'])->middleware('permission:proposals.publish');
     Route::post('/proposals/{id}/close', [ProposalController::class, 'close'])->middleware('permission:proposals.update');
 
+    // Student accounts
+    Route::post('/users/{userId}/reset-password', [\App\Http\Controllers\Api\StudentAccountController::class, 'resetPassword'])->middleware(['permission:students.reset_password', 'throttle:30,1']);
+
     // Registrations
     Route::get('/registrations', [RegistrationController::class, 'index']);
     Route::post('/registrations', [RegistrationController::class, 'store']);
