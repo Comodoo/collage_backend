@@ -46,7 +46,7 @@ use Illuminate\Support\Facades\Route;
 // Public routes
 Route::prefix('auth')->group(function () {
     Route::post('/register', [AuthController::class, 'register']);
-    Route::post('/login', [AuthController::class, 'login']);
+    Route::post('/login', [AuthController::class, 'login'])->middleware('throttle:20,1');
 });
 
 // Public data routes (for registration)
@@ -243,6 +243,10 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::post('/proposals/{id}/reject', [ProposalController::class, 'reject'])->middleware('permission:proposals.reject');
     Route::post('/proposals/{id}/publish', [ProposalController::class, 'publish'])->middleware('permission:proposals.publish');
     Route::post('/proposals/{id}/close', [ProposalController::class, 'close'])->middleware('permission:proposals.update');
+
+    // A student completing their own details
+    Route::get('/student/profile', [\App\Http\Controllers\Api\StudentProfileController::class, 'show']);
+    Route::put('/student/profile', [\App\Http\Controllers\Api\StudentProfileController::class, 'update']);
 
     // Student accounts
     Route::post('/users/{userId}/reset-password', [\App\Http\Controllers\Api\StudentAccountController::class, 'resetPassword'])->middleware(['permission:students.reset_password', 'throttle:30,1']);

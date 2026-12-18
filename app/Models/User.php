@@ -44,6 +44,18 @@ class User extends Authenticatable
             ->withTimestamps();
     }
 
+    /** Profile details a student still has to fill in (empty for staff). */
+    public function profileMissingFields(): array
+    {
+        if ($this->role !== 'student') {
+            return [];
+        }
+
+        $registration = $this->registrations()->where('status', 'approved')->latest('id')->first();
+
+        return $registration ? $registration->missingProfileFields() : [];
+    }
+
     public function registrations()
     {
         return $this->hasMany(Registration::class);

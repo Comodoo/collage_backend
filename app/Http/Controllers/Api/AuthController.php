@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Registration;
 use App\Models\User;
 use App\Services\PermissionService;
 use Illuminate\Http\Request;
@@ -53,12 +54,22 @@ class AuthController extends Controller
 
     public function login(Request $request)
     {
+        // "email" may hold an email address or, for students, their registration number.
         $request->validate([
-            'email' => 'required|string|email',
+            'email' => 'required|string|max:255',
             'password' => 'required|string',
         ]);
 
-        $user = User::where('email', $request->email)->first();
+        $identifier = trim($request->email);
+
+        if (str_contains($identifier, '@')) {
+            $user = User::where('email', $identifier)->first();
+        } else {
+            $user = Registration::where('registration_number', $identifier)
+                ->where('status', 'approved')
+                ->whereNotNull('user_id')
+                ->first()?->user;
+        }
 
         if (!$user || !Hash::check($request->password, $user->password)) {
             throw ValidationException::withMessages([
@@ -73,6 +84,7 @@ class AuthController extends Controller
             'roles' => $this->permissions->rolesFor($user),
             'permissions' => $this->permissions->codesFor($user),
             'can_access_admin_panel' => $this->permissions->canAccessAdminPanel($user),
+            'profile_missing' => $user->profileMissingFields(),
             'token' => $token,
             'token_type' => 'Bearer',
         ]);
@@ -94,6 +106,7 @@ class AuthController extends Controller
             'roles' => $this->permissions->rolesFor($request->user()),
             'permissions' => $this->permissions->codesFor($request->user()),
             'can_access_admin_panel' => $this->permissions->canAccessAdminPanel($request->user()),
+            'profile_missing' => $request->user()->profileMissingFields(),
         ]);
     }
 
