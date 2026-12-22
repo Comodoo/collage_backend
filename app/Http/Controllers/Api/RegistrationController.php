@@ -615,15 +615,7 @@ class RegistrationController extends Controller
             if ($feeModel->semester_1_amount > 0) {
                 $controlNumber = 'CN' . now()->year . str_pad(random_int(1, 999999), 6, '0', STR_PAD_LEFT);
 
-                // Map fee type logic based on name and type
-                $feeType = 'other';
-                $typeLower = strtolower($feeModel->type);
-                $nameLower = strtolower($feeModel->name);
-
-                if (str_contains($typeLower, 'tuition') || str_contains($nameLower, 'tuition')) $feeType = 'tuition_fee';
-                else if (str_contains($nameLower, 'registration')) $feeType = 'registration_fee';
-                else if (str_contains($typeLower, 'accommodation') || str_contains($typeLower, 'hostel') || str_contains($nameLower, 'accomodation')) $feeType = 'hostel_fee';
-                else if (str_contains($typeLower, 'examination') || str_contains($nameLower, 'examination')) $feeType = 'examination_fee';
+                $feeType = \App\Services\TermBilling::feeType($feeModel);
 
                 Payment::create([
                     'registration_id' => $registration->id,

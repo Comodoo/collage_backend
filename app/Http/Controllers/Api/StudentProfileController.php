@@ -71,6 +71,7 @@ class StudentProfileController extends Controller
         return [
             'registration' => $registration->only([
                 'registration_number', 'college_exam_number', 'first_name', 'last_name', 'program_name',
+                'current_year', 'current_semester', 'academic_year', 'student_status',
                 ...array_keys(Registration::PROFILE_FIELDS), 'national_id_type', 'guardian_email',
             ]),
             'missing' => $registration->missingProfileFields(),

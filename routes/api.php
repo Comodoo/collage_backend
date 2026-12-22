@@ -251,6 +251,12 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     // Student accounts
     Route::post('/users/{userId}/reset-password', [\App\Http\Controllers\Api\StudentAccountController::class, 'resetPassword'])->middleware(['permission:students.reset_password', 'throttle:30,1']);
 
+    // Student progression (semester / year changes, graduation)
+    Route::get('/progression', [\App\Http\Controllers\Api\ProgressionController::class, 'index'])->middleware('permission:registrations.view');
+    Route::get('/progression/history', [\App\Http\Controllers\Api\ProgressionController::class, 'history'])->middleware('permission:registrations.view');
+    Route::post('/progression/promote', [\App\Http\Controllers\Api\ProgressionController::class, 'promote'])->middleware('permission:registrations.progress');
+    Route::post('/progression/set', [\App\Http\Controllers\Api\ProgressionController::class, 'set'])->middleware('permission:registrations.progress');
+
     // Registrations
     Route::get('/registrations', [RegistrationController::class, 'index']);
     Route::post('/registrations', [RegistrationController::class, 'store']);

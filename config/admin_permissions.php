@@ -70,6 +70,7 @@ return [
             'label' => 'Registrations',
             'actions' => [
                 'view' => 'View registrations',
+                'progress' => 'Promote / manage student progression',
                 'create' => 'Create registration',
                 'update' => 'Edit registration',
                 'delete' => 'Delete registration',
