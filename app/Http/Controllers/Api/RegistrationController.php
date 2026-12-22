@@ -176,10 +176,6 @@ class RegistrationController extends Controller
 
     public function approve(Request $request, $id)
     {
-        if (!$request->user()->isAdmin() && !$request->user()->isAccountant()) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
         $registration = Registration::findOrFail($id);
 
         try {
@@ -200,10 +196,6 @@ class RegistrationController extends Controller
 
     public function reject(Request $request, $id)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
         $validated = $request->validate([
             'reason' => 'required|string|min:5',
         ]);

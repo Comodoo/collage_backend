@@ -118,10 +118,6 @@ class PaymentController extends Controller
 
     public function verifyCashPayment(Request $request, $id)
     {
-        if (!$request->user()->isAdmin() && !$request->user()->isAccountant()) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
         $payment = Payment::findOrFail($id);
 
         // Conditional update, so a payment can only be approved once, even if

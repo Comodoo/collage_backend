@@ -258,46 +258,46 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::post('/progression/set', [\App\Http\Controllers\Api\ProgressionController::class, 'set'])->middleware('permission:registrations.progress');
 
     // Registrations
-    Route::get('/registrations', [RegistrationController::class, 'index']);
+    Route::get('/registrations', [RegistrationController::class, 'index'])->middleware('staff.permission:registrations.view,instructor');
     Route::post('/registrations', [RegistrationController::class, 'store']);
     Route::post('/registrations/bulk-import', [RegistrationController::class, 'bulkImport'])->middleware('permission:registrations.create');
     Route::post('/registrations/bulk-action', [RegistrationController::class, 'bulkAction'])->middleware('permission:registrations.approve');
-    Route::get('/registrations/{id}', [RegistrationController::class, 'show']);
+    Route::get('/registrations/{id}', [RegistrationController::class, 'show'])->middleware('staff.permission:registrations.view,instructor');
     Route::put('/registrations/{id}', [RegistrationController::class, 'update'])->middleware('permission:registrations.update');
     Route::delete('/registrations/{id}', [RegistrationController::class, 'destroy'])->middleware('permission:registrations.delete');
     Route::post('/registrations/{id}/approve', [RegistrationController::class, 'approve'])->middleware('permission:registrations.approve');
     Route::post('/registrations/{id}/reject', [RegistrationController::class, 'reject'])->middleware('permission:registrations.reject');
 
     // Payments
-    Route::get('/payments', [PaymentController::class, 'index']);
+    Route::get('/payments', [PaymentController::class, 'index'])->middleware('staff.permission:payments.view');
     Route::post('/payments', [PaymentController::class, 'store']);
-    Route::get('/payments/{id}', [PaymentController::class, 'show']);
+    Route::get('/payments/{id}', [PaymentController::class, 'show'])->middleware('staff.permission:payments.view');
     Route::post('/payments/{id}/verify-cash', [PaymentController::class, 'verifyCashPayment'])->middleware('permission:payments.verify');
     Route::post('/payments/{id}/send-receipt', [PaymentController::class, 'sendReceipt'])->middleware(['permission:payments.verify', 'throttle:20,1']);
-    Route::get('/registrations/{registrationId}/payments', [PaymentController::class, 'getPaymentsByRegistration']);
+    Route::get('/registrations/{registrationId}/payments', [PaymentController::class, 'getPaymentsByRegistration'])->middleware('staff.permission:payments.view');
 
     // Exam Results
-    Route::get('/exam-results', [ExamResultController::class, 'index']);
+    Route::get('/exam-results', [ExamResultController::class, 'index'])->middleware('staff.permission:results.view,instructor');
     Route::post('/exam-results', [ExamResultController::class, 'store']);
-    Route::get('/exam-results/{id}', [ExamResultController::class, 'show']);
+    Route::get('/exam-results/{id}', [ExamResultController::class, 'show'])->middleware('staff.permission:results.view,instructor');
     Route::put('/exam-results/{id}', [ExamResultController::class, 'update']);
     Route::delete('/exam-results/{id}', [ExamResultController::class, 'destroy']);
     Route::post('/exam-results/{id}/submit', [ExamResultController::class, 'submit']);
     Route::post('/exam-results/{id}/publish', [ExamResultController::class, 'publish']);
     Route::post('/exam-results/{id}/reject', [ExamResultController::class, 'reject']);
     Route::get('/student-results', [ExamResultController::class, 'getStudentResults']);
-    Route::get('/students/{studentId}/results', [ExamResultController::class, 'getStudentResults']);
-    Route::get('/course-offerings/{courseOfferingId}/results', [ExamResultController::class, 'getCourseResults']);
+    Route::get('/students/{studentId}/results', [ExamResultController::class, 'getStudentResults'])->middleware('staff.permission:results.view,instructor');
+    Route::get('/course-offerings/{courseOfferingId}/results', [ExamResultController::class, 'getCourseResults'])->middleware('staff.permission:results.view,instructor');
 
     // Courses (Admin only for create/update/delete)
-    Route::get('/courses', [CourseController::class, 'index']);
-    Route::get('/courses/{id}', [CourseController::class, 'show']);
+    Route::get('/courses', [CourseController::class, 'index'])->middleware('staff.permission:courses.view,instructor');
+    Route::get('/courses/{id}', [CourseController::class, 'show'])->middleware('staff.permission:courses.view,instructor');
     Route::post('/courses', [CourseController::class, 'store'])->middleware('permission:courses.create');
     Route::put('/courses/{id}', [CourseController::class, 'update'])->middleware('permission:courses.update');
     Route::delete('/courses/{id}', [CourseController::class, 'destroy'])->middleware('permission:courses.delete');
 
     // Instructor Assignments
-    Route::get('/courses/{courseId}/instructors', [CourseController::class, 'getInstructorAssignments']);
+    Route::get('/courses/{courseId}/instructors', [CourseController::class, 'getInstructorAssignments'])->middleware('staff.permission:courses.view,instructor');
     Route::post('/courses/{courseId}/assign-instructor', [CourseController::class, 'assignInstructor'])->middleware('permission:courses.assign_instructor');
     Route::post('/courses/{courseId}/remove-instructor/{assignmentId}', [CourseController::class, 'removeInstructor'])->middleware('permission:courses.assign_instructor');
     Route::put('/instructor-assignments/{assignmentId}/status', [CourseController::class, 'updateAssignmentStatus']);

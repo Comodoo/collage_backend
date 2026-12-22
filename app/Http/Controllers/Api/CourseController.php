@@ -30,10 +30,6 @@ class CourseController extends Controller
     // Create a new course (Admin only)
     public function store(Request $request)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json(['message' => 'Unauthorized - Only admins can create courses'], 403);
-        }
-
         $validator = Validator::make($request->all(), [
             'code' => 'required|string|max:20|unique:courses',
             'name' => 'required|string|max:255',
@@ -77,10 +73,6 @@ class CourseController extends Controller
     // Update course (Admin only)
     public function update(Request $request, $id)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json(['message' => 'Unauthorized - Only admins can update courses'], 403);
-        }
-
         $course = Course::findOrFail($id);
 
         $validator = Validator::make($request->all(), [
@@ -109,10 +101,6 @@ class CourseController extends Controller
     // Delete course (Admin only)
     public function destroy(Request $request, $id)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json(['message' => 'Unauthorized - Only admins can delete courses'], 403);
-        }
-
         $course = Course::findOrFail($id);
         $course->delete();
 
@@ -122,10 +110,6 @@ class CourseController extends Controller
     // Assign instructor to course (Admin only)
     public function assignInstructor(Request $request, $courseId)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json(['message' => 'Unauthorized - Only admins can assign instructors'], 403);
-        }
-
         $validator = Validator::make($request->all(), [
             'instructor_id' => 'required|exists:users,id',
             'academic_year' => 'required|string|max:20',
@@ -178,10 +162,6 @@ class CourseController extends Controller
     // Remove instructor assignment (Admin only)
     public function removeInstructor(Request $request, $courseId, $assignmentId)
     {
-        if (!$request->user()->isAdmin()) {
-            return response()->json(['message' => 'Unauthorized'], 403);
-        }
-
         $assignment = InstructorAssignment::where('course_id', $courseId)
             ->where('id', $assignmentId)
             ->firstOrFail();
