@@ -76,10 +76,19 @@ class User extends Authenticatable
         return $this->hasMany(Payment::class, 'processed_by');
     }
 
+    /**
+     * Super administrator = holds the system ADMIN role. The `users.role` column
+     * only says which portal someone lands in; it never grants access by itself,
+     * otherwise any "admin"-type account would bypass the roles & permissions
+     * it was given.
+     */
     public function isAdmin()
     {
-        return $this->role === 'admin';
+        return $this->superAdmin ??= $this->roles()->where('roles.id', 'ADMIN')->exists();
     }
+
+    /** Memoised result of isAdmin() for this model instance. */
+    protected ?bool $superAdmin = null;
 
     public function isInstructor()
     {

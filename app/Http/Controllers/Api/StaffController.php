@@ -42,7 +42,8 @@ class StaffController extends Controller
             'email' => 'required|string|email|max:255|unique:users',
             'role' => 'required|in:admin,instructor,accountant',
             'phone' => 'nullable|string|max:20',
-            'role_ids' => ['nullable', 'array'],
+            // An admin-panel account has no access of its own: its roles are its access.
+            'role_ids' => ['nullable', 'array', 'required_if:role,admin', 'min:' . ($request->input('role') === 'admin' ? 1 : 0)],
             'role_ids.*' => ['string', 'exists:roles,id'],
         ];
 
