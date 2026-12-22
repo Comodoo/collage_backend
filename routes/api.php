@@ -258,11 +258,11 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::post('/progression/set', [\App\Http\Controllers\Api\ProgressionController::class, 'set'])->middleware('permission:registrations.progress');
 
     // Registrations
-    Route::get('/registrations', [RegistrationController::class, 'index'])->middleware('staff.permission:registrations.view,instructor');
+    Route::get('/registrations', [RegistrationController::class, 'index'])->middleware('staff.permission:registrations.view|students.view,instructor');
     Route::post('/registrations', [RegistrationController::class, 'store']);
     Route::post('/registrations/bulk-import', [RegistrationController::class, 'bulkImport'])->middleware('permission:registrations.create');
     Route::post('/registrations/bulk-action', [RegistrationController::class, 'bulkAction'])->middleware('permission:registrations.approve');
-    Route::get('/registrations/{id}', [RegistrationController::class, 'show'])->middleware('staff.permission:registrations.view,instructor');
+    Route::get('/registrations/{id}', [RegistrationController::class, 'show'])->middleware('staff.permission:registrations.view|students.view,instructor');
     Route::put('/registrations/{id}', [RegistrationController::class, 'update'])->middleware('permission:registrations.update');
     Route::delete('/registrations/{id}', [RegistrationController::class, 'destroy'])->middleware('permission:registrations.delete');
     Route::post('/registrations/{id}/approve', [RegistrationController::class, 'approve'])->middleware('permission:registrations.approve');

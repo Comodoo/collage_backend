@@ -690,6 +690,27 @@ class RegistrationController extends Controller
             'guardian_email' => $email('guardian_email'),
             'guardian_relationship' => $text('guardian_relationship'),
             'guardian_address' => $text('guardian_address'),
-        ];
+        ] + $this->importedLevel($text('current_year'), $text('current_semester'));
+    }
+
+    /** Optional year / semester columns. Only valid values are returned so the column defaults (1 / 1) apply otherwise. */
+    private function importedLevel(?string $year, ?string $semester): array
+    {
+        $out = [];
+
+        if ($year !== null && preg_match('/\d+/', $year, $m) && (int) $m[0] >= 1 && (int) $m[0] <= 10) {
+            $out['current_year'] = (int) $m[0];
+        }
+
+        if ($semester !== null) {
+            $s = Str::lower(trim($semester));
+            if (in_array($s, ['2', 'ii', 'second', 'semester 2', 'semester ii', 'sem 2', 'sem ii'], true)) {
+                $out['current_semester'] = 2;
+            } elseif (in_array($s, ['1', 'i', 'first', 'semester 1', 'semester i', 'sem 1', 'sem i'], true)) {
+                $out['current_semester'] = 1;
+            }
+        }
+
+        return $out;
     }
 }

@@ -33,12 +33,17 @@ class CheckStaffPermission
             return $next($request);
         }
 
-        [$module, $action] = array_pad(explode('.', $permission, 2), 2, null);
+        // `a.view|b.view` means either permission is enough.
+        $alternatives = explode('|', $permission);
 
-        if (!$this->permissions->can($user, $module, (string) $action)) {
-            return response()->json(['message' => "Missing permission: {$module}.{$action}."], 403);
+        foreach ($alternatives as $code) {
+            [$module, $action] = array_pad(explode('.', $code, 2), 2, null);
+            if ($this->permissions->can($user, $module, (string) $action)) {
+                return $next($request);
+            }
         }
 
-        return $next($request);
+        return response()->json(['message' => 'Missing permission: ' . implode(' or ', $alternatives) . '.'], 403);
     }
 }
+
