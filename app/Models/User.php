@@ -14,6 +14,9 @@ class User extends Authenticatable
     /** Shared starting password for student logins created or reset by an admin. */
     public const DEFAULT_STUDENT_PASSWORD = 'Zanmetro@27';
 
+    /** Starting password for staff created with "use default password"; they must change it at first login. */
+    public const DEFAULT_STAFF_PASSWORD = 'Zanmetro@27';
+
     protected $fillable = [
         'first_name',
         'last_name',

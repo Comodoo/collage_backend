@@ -40,10 +40,10 @@ class StaffController extends Controller
             'first_name' => 'required|string|max:255',
             'last_name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:users',
-            'role' => 'required|in:admin,instructor,accountant',
+            'role' => 'required|in:admin,instructor,accountant,operations',
             'phone' => 'nullable|string|max:20',
-            // An admin-panel account has no access of its own: its roles are its access.
-            'role_ids' => ['nullable', 'array', 'required_if:role,admin', 'min:' . ($request->input('role') === 'admin' ? 1 : 0)],
+            // Admin-panel and operations accounts have no access of their own: their roles are their access.
+            'role_ids' => ['nullable', 'array', 'required_if:role,admin,operations', 'min:' . (in_array($request->input('role'), ['admin', 'operations'], true) ? 1 : 0)],
             'role_ids.*' => ['string', 'exists:roles,id'],
         ];
 
@@ -66,9 +66,8 @@ class StaffController extends Controller
             return response()->json(['errors' => $validator->errors()], 422);
         }
 
-        $password = $request->boolean('use_default_password') 
-            ? 'P@ssw0rd2026!' 
-            : $request->password;
+        $usingDefault = $request->boolean('use_default_password');
+        $password = $usingDefault ? User::DEFAULT_STAFF_PASSWORD : $request->password;
 
         $user = User::create([
             'first_name' => $request->first_name,
@@ -77,6 +76,8 @@ class StaffController extends Controller
             'role' => $request->role,
             'phone' => $request->phone,
             'password' => Hash::make($password),
+            // A shared starting password must be replaced at first login.
+            'must_change_password' => $usingDefault,
         ]);
 
         if ($request->has('role_ids')) {
@@ -113,7 +114,7 @@ class StaffController extends Controller
             'first_name' => 'sometimes|string|max:255',
             'last_name' => 'sometimes|string|max:255',
             'email' => 'sometimes|string|email|max:255|unique:users,email,' . $id,
-            'role' => 'sometimes|in:admin,instructor,accountant',
+            'role' => 'sometimes|in:admin,instructor,accountant,operations',
             'phone' => 'nullable|string|max:20',
             'role_ids' => ['sometimes', 'array'],
             'role_ids.*' => ['string', 'exists:roles,id'],

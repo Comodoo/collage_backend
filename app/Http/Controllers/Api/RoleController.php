@@ -50,6 +50,8 @@ class RoleController extends Controller
             'permissions.*' => ['string', Rule::exists('permissions', 'code')],
         ]);
 
+        $this->guardEscalation($request, $request->input('permissions', []));
+
         $id = $request->input('id') ?: 'ROLE_' . strtoupper(Str::slug($request->input('name'), '_'));
 
         $role = Role::create([
@@ -72,6 +74,7 @@ class RoleController extends Controller
         $this->authorizeRequest($request, 'roles', 'update');
 
         $role = Role::findOrFail($roleId);
+        $this->guardProtectedRole($request, $role);
 
         $request->validate([
             'name' => ['sometimes', 'string', 'max:120', Rule::unique('roles', 'name')->ignore($roleId)],
@@ -98,6 +101,9 @@ class RoleController extends Controller
         }
 
         if ($request->has('permissions')) {
+            // Only newly added permissions count as a grant; removing is always allowed.
+            $current = $role->permissions()->pluck('code')->all();
+            $this->guardEscalation($request, array_diff($request->input('permissions'), $current));
             $this->syncPermissions($role, $request->input('permissions'));
         }
 
@@ -112,6 +118,7 @@ class RoleController extends Controller
         $this->authorizeRequest($request, 'roles', 'delete');
 
         $role = Role::findOrFail($roleId);
+        $this->guardProtectedRole($request, $role);
 
         if ($role->is_system) {
             throw ValidationException::withMessages([
@@ -153,6 +160,17 @@ class RoleController extends Controller
             'role_ids.*' => ['string', Rule::exists('roles', 'id')],
         ]);
 
+        // Only a super admin may hand out the Administrator role or change an administrator's roles.
+        $actor = $request->user();
+        if (!$actor->isAdmin()) {
+            if (in_array('ADMIN', $request->input('role_ids', []), true) || $user->isAdmin()) {
+                abort(403, 'Only an administrator can assign or change the Administrator role.');
+            }
+            foreach (Role::with('permissions')->whereIn('id', $request->input('role_ids', []))->get() as $role) {
+                $this->guardEscalation($request, $role->permissions->pluck('code')->all());
+            }
+        }
+
         $user->roles()->sync($request->input('role_ids', []));
         $this->permissions->forget($user);
 
@@ -172,6 +190,32 @@ class RoleController extends Controller
         $userIds = $role->users()->pluck('users.id');
         foreach ($userIds as $userId) {
             Cache::forget('perms:' . $userId);
+        }
+    }
+
+    /** Nobody but a super admin may change the Administrator role itself. */
+    private function guardProtectedRole(Request $request, Role $role): void
+    {
+        if ($role->id === 'ADMIN' && !$request->user()->isAdmin()) {
+            abort(403, 'Only an administrator can change the Administrator role.');
+        }
+    }
+
+    /**
+     * Roles can be managed from the operations panel too, so stop anyone from
+     * granting more than they have themselves (which would let a limited manager
+     * promote their own role).
+     */
+    private function guardEscalation(Request $request, array $codes): void
+    {
+        $user = $request->user();
+        if ($user->isAdmin()) {
+            return;
+        }
+
+        $missing = array_values(array_filter($codes, fn ($code) => !$user->canAction(...explode('.', $code, 2))));
+        if ($missing) {
+            abort(403, 'You cannot grant permissions you do not hold yourself: ' . implode(', ', array_slice($missing, 0, 5)) . (count($missing) > 5 ? '…' : ''));
         }
     }
 

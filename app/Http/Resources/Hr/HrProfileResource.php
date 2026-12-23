@@ -18,6 +18,12 @@ class HrProfileResource extends JsonResource
                 'email' => $this->user->email,
                 'role' => $this->user->role,
             ] : null),
+            'name' => $this->display_name,
+            'first_name' => $this->first_name,
+            'last_name' => $this->last_name,
+            'phone' => $this->phone,
+            'unit' => $this->unit,
+            'lecturer_accreditation' => $this->lecturer_accreditation,
             'employee_number' => $this->employee_number,
             'department_id' => $this->department_id,
             'department' => $this->whenLoaded('department', fn () => $this->department ? [

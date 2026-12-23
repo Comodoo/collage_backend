@@ -30,31 +30,18 @@ class HrProfileController extends Controller
             abort(403);
         }
 
-        $query = HrProfile::with(['user', 'department']);
-
-        if ($request->filled('search')) {
-            $search = $request->input('search');
-            $query->where(function ($q) use ($search) {
-                $q->where('employee_number', 'like', "%{$search}%")
-                    ->orWhere('position_title', 'like', "%{$search}%")
-                    ->orWhereHas('user', function ($uq) use ($search) {
-                        $uq->where('first_name', 'like', "%{$search}%")
-                            ->orWhere('last_name', 'like', "%{$search}%");
-                    })
-                    ->orWhereHas('department', function ($dq) use ($search) {
-                        $dq->where('name', 'like', "%{$search}%")
-                            ->orWhere('code', 'like', "%{$search}%");
-                    });
-            });
-        }
-
-        foreach (['department_id', 'employment_type', 'employment_status'] as $filter) {
-            if ($request->filled($filter)) {
-                $query->where($filter, $request->input($filter));
-            }
-        }
+        $query = HrProfile::with(['user', 'department'])->filter($request->only(['search', 'department_id', 'employment_type', 'employment_status', 'lecturer', 'unit']));
 
         return HrProfileResource::collection($query->orderByDesc('id')->paginate($this->perPage($request)));
+    }
+
+    /** ZMC-EMP-0001, ZMC-EMP-0002... continuing after the highest existing one. */
+    private function nextEmployeeNumber(): string
+    {
+        $last = HrProfile::withTrashed()->where('employee_number', 'like', 'ZMC-EMP-%')->orderByDesc('employee_number')->value('employee_number');
+        $next = $last ? ((int) substr($last, 8)) + 1 : 1;
+
+        return 'ZMC-EMP-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 
     public function store(StoreHrProfileRequest $request)
@@ -62,6 +49,7 @@ class HrProfileController extends Controller
         $data = $request->validated();
         $data['created_by'] = $request->user()->id;
         $data['updated_by'] = $request->user()->id;
+        $data['employee_number'] = $data['employee_number'] ?? $this->nextEmployeeNumber();
 
         $profile = HrProfile::create($data);
 
@@ -229,6 +217,7 @@ class HrProfileController extends Controller
             'contracts_expiring' => $expiring,
             'pending_leave' => HrLeaveRecord::where('status', 'pending')->count(),
             'on_leave' => $profiles->where('employment_status', 'on_leave')->count(),
+            'by_lecturer_accreditation' => $profiles->groupBy('lecturer_accreditation')->map->count(),
             'recent_updates' => $profiles->sortByDesc('updated_at')->take(5)->values(),
         ]);
     }
@@ -239,9 +228,11 @@ class HrProfileController extends Controller
             abort(403);
         }
 
-        $profiles = HrProfile::with(['user', 'department'])->get();
+        $profiles = HrProfile::with(['user', 'department'])
+            ->filter($request->only(['search', 'department_id', 'employment_type', 'employment_status', 'lecturer', 'unit']))
+            ->orderBy('id')->get();
 
-        $headers = ['Employee Number', 'Name', 'Department', 'Position', 'Employment Type', 'Status', 'Contract End'];
+        $headers = ['Employee Number', 'Name', 'Phone', 'Department', 'Unit', 'Position', 'Employment Type', 'Lecturer (NACTVET/VETA)', 'Status', 'Contract End'];
 
         $callback = function () use ($profiles, $headers) {
             $out = fopen('php://output', 'w');
@@ -249,10 +240,13 @@ class HrProfileController extends Controller
             foreach ($profiles as $p) {
                 fputcsv($out, [
                     $p->employee_number,
-                    $p->user?->first_name . ' ' . $p->user?->last_name,
+                    $p->display_name,
+                    $p->phone,
                     $p->department?->name,
+                    $p->unit,
                     $p->position_title,
                     $p->employment_type,
+                    $p->lecturer_accreditation,
                     $p->employment_status,
                     $p->contract_end_date,
                 ]);

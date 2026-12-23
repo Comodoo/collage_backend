@@ -144,15 +144,15 @@ class OperationsReportController extends Controller
             abort(403);
         }
 
-        $query = HrProfile::with(['department', 'user']);
-        if ($request->filled('department_id')) {
-            $query->where('department_id', $request->input('department_id'));
-        }
-        $profiles = $query->get();
+        $profiles = HrProfile::with(['department', 'user'])
+            ->filter($request->only(['department_id', 'employment_type', 'employment_status', 'lecturer', 'unit']))
+            ->get();
 
         $activeByDepartment = $profiles->where('employment_status', 'active')
-            ->groupBy(fn ($p) => $p->department?->name ?? 'Unknown')
+            ->groupBy(fn ($p) => $p->department?->name ?: ($p->unit ?: 'Unassigned'))
             ->map->count();
+
+        $byLecturer = $profiles->groupBy('lecturer_accreditation')->map->count();
 
         $byType = $profiles->groupBy('employment_type')->map->count();
 
@@ -172,6 +172,8 @@ class OperationsReportController extends Controller
         return response()->json([
             'active_by_department' => $activeByDepartment,
             'by_employment_type' => $byType,
+            'by_lecturer_accreditation' => $byLecturer,
+            'total_staff' => $profiles->count(),
             'contract_expiry' => $contractExpiry,
             'leave_summary' => $leaveSummary,
             'employment_status_summary' => $statusSummary,
@@ -430,9 +432,11 @@ class OperationsReportController extends Controller
             abort(403);
         }
 
-        $profiles = HrProfile::with('department')->get();
+        $profiles = HrProfile::with('department')
+            ->filter($request->only(['department_id', 'employment_type', 'employment_status', 'lecturer', 'unit']))
+            ->get();
         $activeByDept = $profiles->where('employment_status', 'active')
-            ->groupBy(fn ($p) => $p->department?->name ?? 'Unknown')
+            ->groupBy(fn ($p) => $p->department?->name ?: ($p->unit ?: 'Unassigned'))
             ->map->count();
         $byType = $profiles->groupBy('employment_type')->map->count();
 
@@ -440,6 +444,12 @@ class OperationsReportController extends Controller
         $html .= '<h2>Active Staff by Department</h2><table border="1" cellpadding="4" width="100%"><tr><th>Department</th><th>Count</th></tr>';
         foreach ($activeByDept as $dept => $count) {
             $html .= '<tr><td>' . e($dept) . '</td><td>' . $count . '</td></tr>';
+        }
+        $html .= '</table>';
+
+        $html .= '<h2>Lecturers (NACTVET / VETA)</h2><table border="1" cellpadding="4" width="100%"><tr><th>Accreditation</th><th>Count</th></tr>';
+        foreach ($profiles->groupBy('lecturer_accreditation')->map->count() as $acc => $count) {
+            $html .= '<tr><td>' . e(strtoupper($acc)) . '</td><td>' . $count . '</td></tr>';
         }
         $html .= '</table>';
 

@@ -16,12 +16,17 @@ class UpdateHrProfileRequest extends FormRequest
         $id = $this->route('id');
 
         return [
-            'user_id' => ['sometimes', 'integer', 'exists:users,id', 'unique:hr_profiles,user_id,' . $id],
+            'first_name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'last_name' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:50'],
+            'unit' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'lecturer_accreditation' => ['sometimes', 'in:none,nactvet,veta,both'],
+            'user_id' => ['sometimes', 'nullable', 'integer', 'exists:users,id', 'unique:hr_profiles,user_id,' . $id],
             'employee_number' => ['sometimes', 'string', 'max:100', 'unique:hr_profiles,employee_number,' . $id],
-            'department_id' => ['sometimes', 'integer', 'exists:departments,id'],
+            'department_id' => ['sometimes', 'nullable', 'integer', 'exists:departments,id'],
             'position_title' => ['sometimes', 'string', 'max:255'],
-            'employment_type' => ['sometimes', 'in:permanent,contract,part_time,visiting,intern,other'],
-            'date_of_employment' => ['sometimes', 'date'],
+            'employment_type' => ['sometimes', 'in:full_time,permanent,contract,part_time,visiting,intern,other'],
+            'date_of_employment' => ['sometimes', 'nullable', 'date'],
             'contract_start_date' => ['nullable', 'date'],
             'contract_end_date' => ['nullable', 'date'],
             'employment_status' => ['sometimes', 'in:active,on_leave,suspended,resigned,terminated,retired'],
