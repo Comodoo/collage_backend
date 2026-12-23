@@ -40,7 +40,7 @@ class RolePermissionSeeder extends Seeder
             'dashboard'     => ['view'],
             'registrations' => ['view'],
             'payments'      => ['view', 'verify'],
-            'fees'          => ['create', 'update', 'delete'],
+            'fees'          => ['view', 'create', 'update', 'delete'],
             'reports'       => ['view'],
         ],
         'OPERATIONS_PLANNER' => [
@@ -50,6 +50,8 @@ class RolePermissionSeeder extends Seeder
             'budgets' => ['view', 'create', 'update', 'submit', 'review', 'approve', 'reject', 'close', 'export'],
             'proposals' => ['view', 'create', 'update', 'submit', 'review', 'approve', 'reject', 'publish', 'export'],
             'reports' => ['operations.view', 'financial.view', 'export'],
+            'fees' => ['view'],
+            'payments' => ['view'],
         ],
     ];
 
