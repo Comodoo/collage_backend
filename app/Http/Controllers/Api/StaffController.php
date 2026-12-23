@@ -3,7 +3,9 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\HrProfile;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
@@ -88,6 +90,130 @@ class StaffController extends Controller
             'message' => 'Staff member created successfully',
             'user' => $user->load('roles')
         ], 201);
+    }
+
+    // HR employees (with or without a login) in limited form, for managing system access
+    public function employees(Request $request)
+    {
+        if (!$request->user()->isAdmin() && !$request->user()->canAction('staff', 'view')) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $query = HrProfile::with(['user:id,first_name,last_name,email,role,must_change_password', 'user.roles:id,name']);
+
+        if ($search = trim((string) $request->input('search', ''))) {
+            $query->where(function ($q) use ($search) {
+                $q->where('first_name', 'like', "%{$search}%")
+                    ->orWhere('last_name', 'like', "%{$search}%")
+                    ->orWhere('phone', 'like', "%{$search}%")
+                    ->orWhere('position_title', 'like', "%{$search}%")
+                    ->orWhere('employee_number', 'like', "%{$search}%");
+            });
+        }
+        if ($request->input('access') === 'with') {
+            $query->whereNotNull('user_id');
+        } elseif ($request->input('access') === 'without') {
+            $query->whereNull('user_id');
+        }
+
+        $perPage = min((int) $request->input('per_page', 15), 100);
+        $page = $query->orderBy('first_name')->orderBy('last_name')->paginate($perPage);
+
+        $page->getCollection()->transform(function (HrProfile $p) {
+            return [
+                'id' => $p->id,
+                'employee_number' => $p->employee_number,
+                'first_name' => $p->first_name ?: $p->user?->first_name,
+                'last_name' => $p->last_name ?: $p->user?->last_name,
+                'position_title' => $p->position_title,
+                'unit' => $p->unit,
+                'phone' => $p->phone,
+                'employment_status' => $p->employment_status,
+                'has_access' => (bool) $p->user_id,
+                'user' => $p->user ? [
+                    'id' => $p->user->id,
+                    'email' => $p->user->email,
+                    'role' => $p->user->role,
+                    'must_change_password' => (bool) $p->user->must_change_password,
+                    'roles' => $p->user->roles->map(fn ($r) => ['id' => $r->id, 'name' => $r->name])->values(),
+                ] : null,
+            ];
+        });
+
+        return response()->json([
+            'summary' => [
+                'total' => HrProfile::count(),
+                'with_access' => HrProfile::whereNotNull('user_id')->count(),
+                'without_access' => HrProfile::whereNull('user_id')->count(),
+            ],
+            'employees' => $page,
+        ]);
+    }
+
+    // Give an HR employee a login account (default password, must change at first login)
+    public function grantAccess(Request $request, $profileId)
+    {
+        if (!$request->user()->isAdmin() && !$request->user()->canAction('staff', 'create')) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $profile = HrProfile::findOrFail($profileId);
+        if ($profile->user_id) {
+            return response()->json(['message' => 'This employee already has system access.'], 422);
+        }
+
+        $validator = Validator::make($request->all(), [
+            'email' => 'required|string|email|max:255|unique:users',
+            'role' => 'required|in:admin,instructor,accountant,operations',
+            'role_ids' => ['nullable', 'array', 'required_if:role,admin,operations', 'min:' . (in_array($request->input('role'), ['admin', 'operations'], true) ? 1 : 0)],
+            'role_ids.*' => ['string', 'exists:roles,id'],
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['errors' => $validator->errors()], 422);
+        }
+        if (!$profile->first_name || !$profile->last_name) {
+            return response()->json(['message' => 'The employee needs a first and last name in HR first.'], 422);
+        }
+
+        $user = DB::transaction(function () use ($request, $profile) {
+            $user = User::create([
+                'first_name' => $profile->first_name,
+                'last_name' => $profile->last_name,
+                'email' => $request->email,
+                'role' => $request->role,
+                'phone' => $profile->phone,
+                'password' => Hash::make(User::DEFAULT_STAFF_PASSWORD),
+                'must_change_password' => true,
+            ]);
+            if ($request->has('role_ids')) {
+                $user->roles()->sync($request->input('role_ids', []));
+            }
+            $profile->update(['user_id' => $user->id]);
+            return $user;
+        });
+
+        return response()->json([
+            'message' => 'System access created. The default password must be changed at first login.',
+            'user' => $user->load('roles'),
+        ], 201);
+    }
+
+    // Reset a staff member's password back to the default (forces a change at next login)
+    public function resetPassword(Request $request, $id)
+    {
+        if (!$request->user()->isAdmin() && !$request->user()->canAction('staff', 'update')) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $user = User::where('role', '!=', 'student')->findOrFail($id);
+        if ($user->isAdmin() && !$request->user()->isAdmin()) {
+            return response()->json(['message' => 'Only an administrator can reset an administrator\'s password.'], 403);
+        }
+
+        $user->update(['password' => Hash::make(User::DEFAULT_STAFF_PASSWORD), 'must_change_password' => true]);
+        $user->tokens()->delete();
+
+        return response()->json(['message' => 'Password reset to the default. It must be changed at next login.']);
     }
 
     // Get a specific staff member

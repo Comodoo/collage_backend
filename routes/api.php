@@ -89,6 +89,9 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     // Staff Management
     Route::get('/staff', [StaffController::class, 'index']);
     Route::post('/staff', [StaffController::class, 'store']);
+    Route::get('/staff-employees', [StaffController::class, 'employees']);
+    Route::post('/staff-employees/{profileId}/grant-access', [StaffController::class, 'grantAccess']);
+    Route::post('/staff/{id}/reset-password', [StaffController::class, 'resetPassword']);
     Route::get('/staff/{id}', [StaffController::class, 'show']);
     Route::put('/staff/{id}', [StaffController::class, 'update']);
     Route::delete('/staff/{id}', [StaffController::class, 'destroy']);
