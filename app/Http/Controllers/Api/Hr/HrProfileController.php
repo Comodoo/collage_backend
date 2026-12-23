@@ -44,6 +44,25 @@ class HrProfileController extends Controller
         return 'ZMC-EMP-' . str_pad((string) $next, 4, '0', STR_PAD_LEFT);
     }
 
+    /**
+     * Bulk import from a staff spreadsheet. `dry_run` previews exactly what would be saved
+     * without saving anything.
+     */
+    public function bulkImport(Request $request, \App\Services\HrStaffImporter $importer)
+    {
+        $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:' . \App\Services\HrStaffImporter::MAX_ROWS],
+            'rows.*' => ['array'],
+            'dry_run' => ['sometimes', 'boolean'],
+        ]);
+
+        $result = $importer->import($request->input('rows'), !$request->boolean('dry_run'), $request->user()->id);
+
+        return response()->json($result + [
+            'message' => $result['dry_run'] ? 'Preview only: nothing was saved.' : "{$result['created']} staff imported, {$result['skipped']} skipped.",
+        ]);
+    }
+
     public function store(StoreHrProfileRequest $request)
     {
         $data = $request->validated();

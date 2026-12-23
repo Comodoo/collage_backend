@@ -156,6 +156,7 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::get('/hr-profiles', [HrProfileController::class, 'index'])->middleware('permission:hr.view');
     Route::get('/hr-profiles/stats', [HrProfileController::class, 'stats'])->middleware('permission:hr.view');
     Route::get('/hr-profiles/export', [HrProfileController::class, 'export'])->middleware('permission:hr.export');
+    Route::post('/hr-profiles/bulk-import', [HrProfileController::class, 'bulkImport'])->middleware('permission:hr.create');
     Route::post('/hr-profiles', [HrProfileController::class, 'store'])->middleware('permission:hr.create');
     Route::get('/hr-profiles/{id}', [HrProfileController::class, 'show'])->middleware('permission:hr.view');
     Route::put('/hr-profiles/{id}', [HrProfileController::class, 'update'])->middleware('permission:hr.update');
