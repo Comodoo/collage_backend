@@ -142,6 +142,37 @@ class PaymentController extends Controller
         ]);
     }
 
+    // Undo an approval (e.g. the wrong student was approved): the payment goes back to pending.
+    public function unverifyPayment(Request $request, $id)
+    {
+        $request->validate(['reason' => 'nullable|string|max:255']);
+
+        $payment = Payment::findOrFail($id);
+
+        $reversed = Payment::whereKey($payment->id)
+            ->where('status', 'completed')
+            ->update([
+                'status' => 'pending',
+                'paid_at' => null,
+                'processed_by' => null,
+            ]);
+
+        if (!$reversed) {
+            return response()->json(['message' => 'Only approved payments can be disapproved'], 422);
+        }
+
+        $payment->refresh();
+        $note = 'Approval reversed by ' . trim($request->user()->first_name . ' ' . $request->user()->last_name)
+            . ' on ' . now()->format('Y-m-d H:i')
+            . ($request->filled('reason') ? ': ' . $request->input('reason') : '');
+        $payment->update(['notes' => trim(($payment->notes ? $payment->notes . "\n" : '') . $note)]);
+
+        return response()->json([
+            'message' => 'Approval reversed. The payment is pending again.',
+            'payment' => $payment->fresh(),
+        ]);
+    }
+
     public function sendReceipt($id)
     {
         $payment = Payment::with('registration')->findOrFail($id);

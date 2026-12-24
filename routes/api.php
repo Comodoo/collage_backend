@@ -278,6 +278,7 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::post('/payments', [PaymentController::class, 'store']);
     Route::get('/payments/{id}', [PaymentController::class, 'show'])->middleware('staff.permission:payments.view');
     Route::post('/payments/{id}/verify-cash', [PaymentController::class, 'verifyCashPayment'])->middleware('permission:payments.verify');
+    Route::post('/payments/{id}/unverify', [PaymentController::class, 'unverifyPayment'])->middleware('permission:payments.verify');
     Route::post('/payments/{id}/send-receipt', [PaymentController::class, 'sendReceipt'])->middleware(['permission:payments.verify', 'throttle:20,1']);
     Route::get('/registrations/{registrationId}/payments', [PaymentController::class, 'getPaymentsByRegistration'])->middleware('staff.permission:payments.view');
 
