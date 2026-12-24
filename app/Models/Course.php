@@ -17,6 +17,7 @@ class Course extends Model
         'credit_id',
         'department_id',
         'program_id',
+        'semester',
         'status',
         'created_by',
     ];

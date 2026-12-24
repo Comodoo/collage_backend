@@ -38,6 +38,7 @@ class CourseController extends Controller
             'credit_id' => 'nullable|exists:credits,id',
             'department_id' => 'required|exists:departments,id',
             'program_id' => 'required|exists:programs,id',
+            'semester' => 'nullable|in:1,2',
             'status' => 'nullable|in:active,inactive',
         ]);
 
@@ -53,6 +54,7 @@ class CourseController extends Controller
             'credit_id' => $request->credit_id,
             'department_id' => $request->department_id,
             'program_id' => $request->program_id,
+            'semester' => $request->semester ?: null,
             'status' => $request->status ?? 'active',
             'created_by' => $request->user()->id,
         ]);
@@ -83,6 +85,7 @@ class CourseController extends Controller
             'credit_id' => 'nullable|exists:credits,id',
             'department_id' => 'sometimes|exists:departments,id',
             'program_id' => 'sometimes|exists:programs,id',
+            'semester' => 'nullable|in:1,2',
             'status' => 'nullable|in:active,inactive',
         ]);
 
@@ -90,7 +93,7 @@ class CourseController extends Controller
             return response()->json(['errors' => $validator->errors()], 422);
         }
 
-        $course->update($request->only(['code', 'name', 'description', 'credit_hours', 'credit_id', 'department_id', 'program_id', 'status']));
+        $course->update($request->only(['code', 'name', 'description', 'credit_hours', 'credit_id', 'department_id', 'program_id', 'semester', 'status']));
 
         return response()->json([
             'message' => 'Course updated successfully',
