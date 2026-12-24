@@ -136,6 +136,7 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::get('/inventory-items', [InventoryItemController::class, 'index'])->middleware('permission:inventory.view');
     Route::get('/inventory-items/export', [InventoryItemController::class, 'export'])->middleware('permission:inventory.export');
     Route::get('/inventory-items/export-pdf', [InventoryItemController::class, 'exportPdf'])->middleware('permission:inventory.export');
+    Route::post('/inventory-items/bulk-import', [InventoryItemController::class, 'bulkImport'])->middleware('permission:inventory.create');
     Route::post('/inventory-items', [InventoryItemController::class, 'store'])->middleware('permission:inventory.create');
     Route::get('/inventory-items/{id}', [InventoryItemController::class, 'show'])->middleware('permission:inventory.view');
     Route::put('/inventory-items/{id}', [InventoryItemController::class, 'update'])->middleware('permission:inventory.update');

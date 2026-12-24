@@ -62,6 +62,21 @@ class InventoryItemController extends Controller
         return InventoryItemResource::collection($query->orderByDesc('id')->paginate($this->perPage($request)));
     }
 
+    public function bulkImport(Request $request, \App\Services\InventoryImporter $importer)
+    {
+        $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:' . \App\Services\InventoryImporter::MAX_ROWS],
+            'rows.*' => ['array'],
+            'dry_run' => ['sometimes', 'boolean'],
+        ]);
+
+        $result = $importer->import($request->input('rows'), !$request->boolean('dry_run'), $request->user()->id);
+
+        return response()->json($result + [
+            'message' => $result['dry_run'] ? 'Preview only: nothing was saved.' : "{$result['created']} items imported, {$result['skipped']} skipped.",
+        ]);
+    }
+
     public function show(Request $request, int $id)
     {
         if (!$request->user()->canAction('inventory', 'view')) {
