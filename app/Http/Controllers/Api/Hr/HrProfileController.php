@@ -97,6 +97,19 @@ class HrProfileController extends Controller
         return new HrProfileResource($profile->fresh(['user', 'department']));
     }
 
+    public function destroy(Request $request, int $id)
+    {
+        $profile = HrProfile::findOrFail($id);
+
+        if ($profile->user_id) {
+            return response()->json(['message' => 'This employee has a system login. Remove the login in Staff Management first, or set their status to resigned/terminated instead.'], 422);
+        }
+
+        $profile->delete(); // documents and leave records go with it
+
+        return response()->json(['message' => 'Employee deleted.']);
+    }
+
     public function status(UpdateHrStatusRequest $request, int $id)
     {
         $profile = HrProfile::findOrFail($id);

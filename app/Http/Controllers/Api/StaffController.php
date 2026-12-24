@@ -295,6 +295,9 @@ class StaffController extends Controller
         }
 
         $user = User::where('role', '!=', 'student')->findOrFail($id);
+
+        // Deleting a login must not erase the employee's HR record.
+        HrProfile::where('user_id', $user->id)->update(['user_id' => null]);
         $user->delete();
 
         return response()->json(['message' => 'Staff member deleted successfully']);

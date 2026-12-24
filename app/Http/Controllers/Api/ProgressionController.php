@@ -35,6 +35,7 @@ class ProgressionController extends Controller
             'year' => 'nullable|integer|min:1|max:10',
             'semester' => 'nullable|integer|in:1,2',
             'status' => 'nullable|in:' . implode(',', self::STATUSES),
+            'intake' => 'nullable|string|max:255',
         ]);
 
         $program = Program::findOrFail($data['program_id']);
@@ -44,6 +45,7 @@ class ProgressionController extends Controller
             ->where('program_id', $program->id)
             ->when(isset($data['year']), fn ($q) => $q->where('current_year', $data['year']))
             ->when(isset($data['semester']), fn ($q) => $q->where('current_semester', $data['semester']))
+            ->when(!empty($data['intake']), fn ($q) => $q->where('intake', $data['intake']))
             ->where('student_status', $data['status'] ?? 'active')
             ->orderBy('last_name')->orderBy('first_name')
             ->get();
@@ -67,6 +69,7 @@ class ProgressionController extends Controller
                 'current_semester' => $r->current_semester,
                 'academic_year' => $r->academic_year,
                 'student_status' => $r->student_status,
+                'intake' => $r->intake,
                 'eligible' => $eligibility['eligible'],
                 'reason' => $eligibility['reason'],
                 'results_count' => $eligibility['count'],
@@ -78,6 +81,9 @@ class ProgressionController extends Controller
 
         return response()->json([
             'program' => ['id' => $program->id, 'name' => $program->name, 'duration' => (int) $program->duration],
+            'intakes' => Registration::where('status', 'approved')->whereNotNull('user_id')
+                ->where('program_id', $program->id)->whereNotNull('intake')->where('intake', '!=', '')
+                ->distinct()->orderBy('intake')->pluck('intake')->values(),
             'pass_mark' => self::PASS_MARK,
             'students' => $rows,
         ]);
@@ -100,6 +106,7 @@ class ProgressionController extends Controller
             'override_ids' => 'nullable|array',
             'override_ids.*' => 'integer',
             'reason' => 'nullable|string|max:255',
+            'intake' => 'nullable|string|max:255',
         ]);
 
         $program = Program::findOrFail($data['program_id']);
@@ -112,6 +119,7 @@ class ProgressionController extends Controller
             ->where('current_year', $data['from_year'])
             ->where('current_semester', $data['from_semester'])
             ->where('student_status', 'active')
+            ->when(!empty($data['intake']), fn ($q) => $q->where('intake', $data['intake']))
             ->when(isset($data['ids']), fn ($q) => $q->whereIn('id', $data['ids']))
             ->get();
 

@@ -163,6 +163,7 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     Route::post('/hr-profiles', [HrProfileController::class, 'store'])->middleware('permission:hr.create');
     Route::get('/hr-profiles/{id}', [HrProfileController::class, 'show'])->middleware('permission:hr.view');
     Route::put('/hr-profiles/{id}', [HrProfileController::class, 'update'])->middleware('permission:hr.update');
+    Route::delete('/hr-profiles/{id}', [HrProfileController::class, 'destroy'])->middleware('permission:hr.delete');
     Route::put('/hr-profiles/{id}/status', [HrProfileController::class, 'status'])->middleware('permission:hr.status.manage');
 
     Route::get('/hr-profiles/{id}/documents', [HrProfileController::class, 'documents'])->middleware('permission:hr.view');
