@@ -88,12 +88,12 @@ class ExamResult extends Model
      */
     public static function calculateGrade(float $score): array
     {
-        if ($score >= 70) return ['grade' => 'A', 'gpa' => 5.0];
-        if ($score >= 60) return ['grade' => 'B+', 'gpa' => 4.0];
-        if ($score >= 50) return ['grade' => 'B', 'gpa' => 3.0];
-        if ($score >= 40) return ['grade' => 'C', 'gpa' => 2.0];
-        if ($score >= 35) return ['grade' => 'D', 'gpa' => 1.0];
-        return ['grade' => 'E', 'gpa' => 0.0];
+        // College grading key: A 80-100, B 65-79, C 50-64, D 40-49, F 0-39 (4.0 point scale).
+        if ($score >= 80) return ['grade' => 'A', 'gpa' => 4.0];
+        if ($score >= 65) return ['grade' => 'B', 'gpa' => 3.0];
+        if ($score >= 50) return ['grade' => 'C', 'gpa' => 2.0];
+        if ($score >= 40) return ['grade' => 'D', 'gpa' => 1.0];
+        return ['grade' => 'F', 'gpa' => 0.0];
     }
 
     public function student()

@@ -325,14 +325,9 @@ class ExamResultController extends Controller
         ]);
     }
 
-    /** Grading key printed on the result sheet: A 80-100, B 65-79, C 50-64, D 40-49, F 0-39. */
     private function sheetGrade(float $score): string
     {
-        if ($score >= 80) return 'A';
-        if ($score >= 65) return 'B';
-        if ($score >= 50) return 'C';
-        if ($score >= 40) return 'D';
-        return 'F';
+        return ExamResult::calculateGrade($score)['grade'];
     }
 
     public function show(Request $request, $id)
@@ -572,11 +567,6 @@ class ExamResultController extends Controller
 
     private function calculateGrade($score)
     {
-        if ($score >= 70) return ['grade' => 'A', 'gpa' => 5.0];
-        if ($score >= 60) return ['grade' => 'B+', 'gpa' => 4.0];
-        if ($score >= 50) return ['grade' => 'B', 'gpa' => 3.0];
-        if ($score >= 40) return ['grade' => 'C', 'gpa' => 2.0];
-        if ($score >= 35) return ['grade' => 'D', 'gpa' => 1.0];
-        return ['grade' => 'E', 'gpa' => 0.0];
+        return ExamResult::calculateGrade((float) $score);
     }
 }
