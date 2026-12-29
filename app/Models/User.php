@@ -93,6 +93,24 @@ class User extends Authenticatable
     /** Memoised result of isAdmin() for this model instance. */
     protected ?bool $superAdmin = null;
 
+    /**
+     * Departments a head of department is limited to, or null when the user
+     * is not restricted (admins, exam officers and everyone else).
+     * A head with no department assigned yet gets an empty list (sees nothing).
+     *
+     * @return array<int, int>|null
+     */
+    public function restrictedDepartmentIds(): ?array
+    {
+        $roleIds = $this->roles()->pluck('roles.id')->all();
+
+        if (!in_array('HOD', $roleIds, true) || array_intersect($roleIds, ['ADMIN', 'EXAM_OFFICER'])) {
+            return null;
+        }
+
+        return Department::where('head_user_id', $this->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
     public function isInstructor()
     {
         return $this->role === 'instructor';

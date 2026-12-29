@@ -24,6 +24,11 @@ class CourseController extends Controller
             $query->where('department_id', $request->department_id);
         }
 
+        // Heads of department only see their own department's courses.
+        if (($departmentIds = $request->user()?->restrictedDepartmentIds()) !== null) {
+            $query->whereIn('department_id', $departmentIds);
+        }
+
         return response()->json($query->orderBy('created_at', 'desc')->get());
     }
 

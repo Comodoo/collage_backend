@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Department;
 use App\Models\Program;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Validation\ValidationException;
@@ -103,13 +104,31 @@ class ProgramController extends Controller
         return response()->json($departments);
     }
 
+    /** The department head must be a staff member holding the HOD role. */
+    private function headName($userId): ?string
+    {
+        if (!$userId) {
+            return null;
+        }
+
+        $user = User::whereHas('roles', fn ($q) => $q->where('roles.id', 'HOD'))->find($userId);
+
+        if (!$user) {
+            throw ValidationException::withMessages([
+                'head_user_id' => ['The selected head must be a staff member with the Head of Department role.'],
+            ]);
+        }
+
+        return $user->full_name;
+    }
+
     // Department CRUD
     public function storeDepartment(Request $request)
     {
         $request->validate([
             'code' => 'required|string|max:50|unique:departments',
             'name' => 'required|string|max:255',
-            'head_of_department' => 'nullable|string|max:255',
+            'head_user_id' => 'nullable|exists:users,id',
             'description' => 'nullable|string',
             'is_active' => 'boolean',
         ]);
@@ -117,7 +136,8 @@ class ProgramController extends Controller
         $department = Department::create([
             'code' => $request->code,
             'name' => $request->name,
-            'head_of_department' => $request->head_of_department,
+            'head_user_id' => $request->head_user_id,
+            'head_of_department' => $this->headName($request->head_user_id),
             'description' => $request->description,
             'is_active' => $request->is_active ?? true,
         ]);
@@ -135,7 +155,7 @@ class ProgramController extends Controller
         $request->validate([
             'code' => 'required|string|max:50|unique:departments,code,' . $id,
             'name' => 'required|string|max:255',
-            'head_of_department' => 'nullable|string|max:255',
+            'head_user_id' => 'nullable|exists:users,id',
             'description' => 'nullable|string',
             'is_active' => 'boolean',
         ]);
@@ -143,7 +163,8 @@ class ProgramController extends Controller
         $department->update([
             'code' => $request->code,
             'name' => $request->name,
-            'head_of_department' => $request->head_of_department,
+            'head_user_id' => $request->head_user_id,
+            'head_of_department' => $this->headName($request->head_user_id),
             'description' => $request->description,
             'is_active' => $request->is_active ?? $department->is_active,
         ]);

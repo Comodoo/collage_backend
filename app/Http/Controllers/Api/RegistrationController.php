@@ -33,6 +33,11 @@ class RegistrationController extends Controller
             $query->where('user_id', $request->user()->id);
         }
 
+        // Heads of department only see students of their own department's programs.
+        if (($departmentIds = $request->user()->restrictedDepartmentIds()) !== null) {
+            $query->whereIn('program_id', \App\Models\Program::whereIn('department_id', $departmentIds)->select('id'));
+        }
+
         $perPage = min((int) $request->input('per_page', 100), 500);
 
         return response()->json($query->orderBy('created_at', 'desc')->paginate($perPage));

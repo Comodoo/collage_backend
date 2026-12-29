@@ -33,6 +33,11 @@ class ExamResultController extends Controller
             $query->where('recorded_by', $request->user()->id);
         }
 
+        // Heads of department only see results of their own department's courses.
+        if (($departmentIds = $request->user()->restrictedDepartmentIds()) !== null) {
+            $query->whereHas('courseOffering.course', fn ($q) => $q->whereIn('department_id', $departmentIds));
+        }
+
         $perPage = min((int) $request->input('per_page', 100), 500);
 
         return response()->json($query->orderBy('created_at', 'desc')->paginate($perPage));
@@ -82,6 +87,94 @@ class ExamResultController extends Controller
             'message' => 'Exam result recorded as draft',
             'result' => $result->load(['student', 'courseOffering.course']),
         ], 201);
+    }
+
+    /**
+     * Rows for the upload spreadsheet: each active student paired with the courses of their program,
+     * narrowed by department, program, course, student year and semester.
+     */
+    public function template(Request $request)
+    {
+        $data = $request->validate([
+            'department_id' => 'nullable|integer',
+            'program_id' => 'nullable|integer',
+            'course_id' => 'nullable|integer',
+            'year' => 'nullable|integer|min:1|max:10',
+            'semester' => 'nullable|in:1,2',
+        ]);
+
+        $allowed = $request->user()->restrictedDepartmentIds();
+
+        $courses = \App\Models\Course::with('department:id,name')->where('status', 'active')
+            ->when(!empty($data['department_id']), fn ($q) => $q->where('department_id', $data['department_id']))
+            ->when(!empty($data['program_id']), fn ($q) => $q->where('program_id', $data['program_id']))
+            ->when(!empty($data['course_id']), fn ($q) => $q->where('id', $data['course_id']))
+            ->when(!empty($data['semester']), fn ($q) => $q->where('semester', $data['semester']))
+            ->when($allowed !== null, fn ($q) => $q->whereIn('department_id', $allowed))
+            ->get()->groupBy('program_id');
+
+        $students = \App\Models\Registration::where('status', 'approved')->whereNotNull('user_id')
+            ->where('student_status', 'active')
+            ->whereIn('program_id', $courses->keys())
+            ->when(!empty($data['year']), fn ($q) => $q->where('current_year', $data['year']))
+            ->orderBy('program_id')->orderBy('last_name')->orderBy('first_name')
+            ->get();
+
+        $rows = [];
+        foreach ($students as $s) {
+            foreach ($courses->get($s->program_id, collect()) as $c) {
+                $rows[] = [
+                    'registration_number' => $s->registration_number,
+                    'student' => trim("{$s->first_name} {$s->last_name}"),
+                    'program' => $s->program_name,
+                    'year' => $s->current_year,
+                    'course_code' => $c->code,
+                    'course' => $c->name,
+                    'semester' => $c->semester,
+                ];
+                if (count($rows) >= \App\Services\ExamResultImporter::MAX_ROWS) {
+                    break 2;
+                }
+            }
+        }
+
+        return response()->json(['rows' => $rows, 'truncated' => count($rows) >= \App\Services\ExamResultImporter::MAX_ROWS]);
+    }
+
+    /**
+     * Bulk upload by the exam office (any mix of students, courses, years and semesters).
+     * dry_run = true only previews; otherwise valid rows are saved.
+     */
+    public function bulkImport(Request $request, \App\Services\ExamResultImporter $importer)
+    {
+        $data = $request->validate([
+            'rows' => ['required', 'array', 'min:1', 'max:' . \App\Services\ExamResultImporter::MAX_ROWS],
+            'rows.*' => ['array'],
+            'dry_run' => ['sometimes', 'boolean'],
+            'status' => ['nullable', 'in:draft,submitted,published'],
+            'academic_year' => ['nullable', 'string', 'max:20'],
+            'semester' => ['nullable', 'in:1,2'],
+            'scope' => ['nullable', 'array'],
+        ]);
+
+        $status = $data['status'] ?? ExamResult::STATUS_DRAFT;
+        if ($status === ExamResult::STATUS_PUBLISHED && !$request->user()->isAdmin() && !$request->user()->canAction('results', 'publish')) {
+            return response()->json(['message' => 'You are not allowed to publish results'], 403);
+        }
+
+        $result = $importer->import(
+            $data['rows'],
+            ['status' => $status, 'academic_year' => $data['academic_year'] ?? null, 'semester' => $data['semester'] ?? null, 'scope' => $data['scope'] ?? []],
+            !$request->boolean('dry_run'),
+            $request->user()->id,
+            $request->user()->restrictedDepartmentIds()
+        );
+
+        return response()->json($result + [
+            'message' => $result['dry_run']
+                ? 'Preview only: nothing was saved.'
+                : "{$result['created']} results added, {$result['updated']} updated, {$result['skipped']} skipped.",
+        ]);
     }
 
     public function show(Request $request, $id)
