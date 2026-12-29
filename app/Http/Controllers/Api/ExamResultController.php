@@ -177,6 +177,164 @@ class ExamResultController extends Controller
         ]);
     }
 
+    /** Intakes and academic years that exist for a program, to fill the print filters. */
+    public function broadsheetOptions(Request $request)
+    {
+        if ($request->user()->isInstructor() && !$request->user()->canAction('results', 'view')) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $programId = (int) $request->validate(['program_id' => 'required|integer'])['program_id'];
+
+        $intakes = \App\Models\Registration::where('program_id', $programId)->whereNotNull('user_id')
+            ->whereNotNull('intake')->where('intake', '!=', '')->distinct()->orderBy('intake')->pluck('intake');
+
+        $years = CourseOffering::whereHas('course', fn ($q) => $q->where('program_id', $programId))
+            ->distinct()->orderByDesc('academic_year')->pluck('academic_year');
+
+        return response()->json(['intakes' => $intakes, 'academic_years' => $years]);
+    }
+
+    /**
+     * Result sheet for printing: one row per student, one column per course, with the module
+     * performance summary. Filters: program (required), intake, student year, semester, academic year,
+     * which score to show, and whether unpublished results are included.
+     */
+    public function broadsheet(Request $request)
+    {
+        if ($request->user()->isInstructor() && !$request->user()->canAction('results', 'view')) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $data = $request->validate([
+            'program_id' => 'required|integer|exists:programs,id',
+            'intake' => 'nullable|string|max:255',
+            'year' => 'nullable|integer|min:1|max:10',
+            'semester' => 'nullable|in:1,2',
+            'academic_year' => 'nullable|string|max:20',
+            'component' => 'nullable|in:cat1,cat2,assignment,final,total',
+            'include' => 'nullable|in:published,all',
+        ]);
+
+        $program = \App\Models\Program::with('department')->findOrFail($data['program_id']);
+        $allowed = $request->user()->restrictedDepartmentIds();
+        if ($allowed !== null && !in_array((int) $program->department_id, $allowed, true)) {
+            return response()->json(['message' => 'Unauthorized'], 403);
+        }
+
+        $component = $data['component'] ?? 'total';
+        $column = ['cat1' => 'cat1_score', 'cat2' => 'cat2_score', 'assignment' => 'assignment_score', 'final' => 'final_exam_score', 'total' => 'total_score'][$component];
+        $semester = $data['semester'] ?? null;
+
+        $students = \App\Models\Registration::where('status', 'approved')->whereNotNull('user_id')
+            ->where('program_id', $program->id)
+            ->when(!empty($data['intake']), fn ($q) => $q->where('intake', $data['intake']))
+            ->when(!empty($data['year']), fn ($q) => $q->where('current_year', $data['year']))
+            ->orderBy('last_name')->orderBy('first_name')->get();
+
+        $results = ExamResult::with('courseOffering.course')
+            ->whereIn('student_id', $students->pluck('user_id'))
+            ->when(($data['include'] ?? 'published') === 'published', fn ($q) => $q->where('status', ExamResult::STATUS_PUBLISHED))
+            ->whereHas('courseOffering', function ($q) use ($data, $semester, $program) {
+                $q->whereHas('course', fn ($c) => $c->where('program_id', $program->id))
+                    ->when(!empty($data['academic_year']), fn ($o) => $o->where('academic_year', $data['academic_year']))
+                    ->when($semester, fn ($o) => $o->where('semester', $semester === '1' ? 'first' : 'second'));
+            })
+            ->orderBy('created_at')->get();
+
+        // Columns: the courses that have results in this selection.
+        $courses = $results->map(fn ($r) => $r->courseOffering->course)->unique('id')->sortBy('code')->values();
+
+        // student -> course -> value (a later result for the same course wins).
+        $matrix = [];
+        foreach ($results as $r) {
+            $matrix[$r->student_id][$r->courseOffering->course_id] = $r->{$column};
+        }
+
+        $rows = [];
+        $stats = [];
+        foreach ($courses as $c) {
+            $stats[$c->id] = ['A' => 0, 'B' => 0, 'C' => 0, 'D' => 0, 'F' => 0, 'sit' => 0];
+        }
+
+        foreach ($students as $i => $reg) {
+            $scores = [];
+            foreach ($courses as $c) {
+                $value = $matrix[$reg->user_id][$c->id] ?? null;
+                if ($value === null) {
+                    $scores[$c->id] = null;
+                    continue;
+                }
+                $value = round((float) $value, 1);
+                $grade = $this->sheetGrade($value);
+                $scores[$c->id] = ['score' => $value, 'grade' => $grade];
+                $stats[$c->id][$grade]++;
+                $stats[$c->id]['sit']++;
+            }
+
+            $rows[] = [
+                'sn' => $i + 1,
+                'name' => mb_strtoupper(trim("{$reg->first_name} {$reg->last_name}")),
+                'registration_number' => $reg->registration_number,
+                'exam_number' => $reg->college_exam_number,
+                'gender' => $reg->gender,
+                'scores' => $scores,
+            ];
+        }
+
+        $modules = $courses->map(function ($c) use ($stats) {
+            $st = $stats[$c->id];
+            $pass = $st['A'] + $st['B'] + $st['C'] + $st['D'];
+
+            return [
+                'id' => $c->id, 'code' => $c->code, 'name' => $c->name,
+                'sit' => $st['sit'], 'A' => $st['A'], 'B' => $st['B'], 'C' => $st['C'], 'D' => $st['D'], 'F' => $st['F'],
+                'pass' => $pass, 'pass_pct' => $st['sit'] ? round($pass * 100 / $st['sit'], 1) : 0,
+                'fail' => $st['F'], 'fail_pct' => $st['sit'] ? round($st['F'] * 100 / $st['sit'], 1) : 0,
+            ];
+        })->values();
+
+        $totalSit = $modules->sum('sit');
+        $totalPass = $modules->sum('pass');
+        $isMale = fn ($g) => in_array(mb_strtolower((string) $g), ['male', 'm'], true);
+        $isFemale = fn ($g) => in_array(mb_strtolower((string) $g), ['female', 'f'], true);
+
+        return response()->json([
+            'meta' => [
+                'program' => $program->name,
+                'department' => $program->department?->name,
+                'intake' => $data['intake'] ?? null,
+                'year' => $data['year'] ?? null,
+                'semester' => $semester,
+                'academic_year' => $data['academic_year'] ?? null,
+                'component' => $component,
+                'include' => $data['include'] ?? 'published',
+            ],
+            'courses' => $courses->map(fn ($c) => ['id' => $c->id, 'code' => $c->code, 'name' => $c->name])->values(),
+            'rows' => $rows,
+            'modules' => $modules,
+            'sit_status' => [
+                'male' => collect($rows)->filter(fn ($r) => $isMale($r['gender']))->count(),
+                'female' => collect($rows)->filter(fn ($r) => $isFemale($r['gender']))->count(),
+                'total' => count($rows),
+            ],
+            'overall' => [
+                'pass_pct' => $totalSit ? round($totalPass * 100 / $totalSit, 1) : 0,
+                'fail_pct' => $totalSit ? round(($totalSit - $totalPass) * 100 / $totalSit, 1) : 0,
+            ],
+        ]);
+    }
+
+    /** Grading key printed on the result sheet: A 80-100, B 65-79, C 50-64, D 40-49, F 0-39. */
+    private function sheetGrade(float $score): string
+    {
+        if ($score >= 80) return 'A';
+        if ($score >= 65) return 'B';
+        if ($score >= 50) return 'C';
+        if ($score >= 40) return 'D';
+        return 'F';
+    }
+
     public function show(Request $request, $id)
     {
         $result = ExamResult::with(['student', 'courseOffering.course', 'recorder', 'submitter', 'reviewer'])->findOrFail($id);

@@ -286,6 +286,8 @@ Route::middleware(['auth:sanctum', 'password.changed'])->group(function () {
     // Exam Results
     Route::get('/exam-results', [ExamResultController::class, 'index'])->middleware('staff.permission:results.view,instructor');
     Route::get('/exam-results/template', [ExamResultController::class, 'template'])->middleware('permission:results.create');
+    Route::get('/exam-results/broadsheet', [ExamResultController::class, 'broadsheet'])->middleware('staff.permission:results.view,instructor');
+    Route::get('/exam-results/broadsheet-options', [ExamResultController::class, 'broadsheetOptions'])->middleware('staff.permission:results.view,instructor');
     Route::post('/exam-results/bulk-import', [ExamResultController::class, 'bulkImport'])->middleware('permission:results.create');
     Route::post('/exam-results', [ExamResultController::class, 'store']);
     Route::get('/exam-results/{id}', [ExamResultController::class, 'show'])->middleware('staff.permission:results.view,instructor');
