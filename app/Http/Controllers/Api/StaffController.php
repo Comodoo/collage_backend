@@ -14,6 +14,25 @@ use Illuminate\Validation\Rules\Password;
 class StaffController extends Controller
 {
     // Get all staff (non-students)
+    /**
+     * A head of department only sees staff of their own department: employees filed under it in HR,
+     * lecturers assigned to its courses, and themselves. Everyone else is not limited.
+     */
+    private function limitToDepartments($query, User $viewer): void
+    {
+        $departmentIds = $viewer->restrictedDepartmentIds();
+        if ($departmentIds === null) {
+            return;
+        }
+
+        $query->where(function ($q) use ($departmentIds, $viewer) {
+            $q->where('users.id', $viewer->id)
+                ->orWhereIn('users.id', HrProfile::whereIn('department_id', $departmentIds)->whereNotNull('user_id')->select('user_id'))
+                ->orWhereIn('users.id', \App\Models\InstructorAssignment::whereHas('course', fn ($c) => $c->whereIn('department_id', $departmentIds))->select('instructor_id'))
+                ->orWhereIn('users.id', \App\Models\CourseOffering::whereHas('course', fn ($c) => $c->whereIn('department_id', $departmentIds))->select('instructor_id'));
+        });
+    }
+
     public function index(Request $request)
     {
         if (!$request->user()->isAdmin() && !$request->user()->canAction('staff', 'view')) {
@@ -21,6 +40,7 @@ class StaffController extends Controller
         }
 
         $query = User::with('roles')->where('role', '!=', 'student');
+        $this->limitToDepartments($query, $request->user());
 
         if ($request->has('role')) {
             $query->where('role', $request->role);
@@ -101,6 +121,11 @@ class StaffController extends Controller
 
         $query = HrProfile::with(['user:id,first_name,last_name,email,role,must_change_password', 'user.roles:id,name']);
 
+        // Heads of department only see employees of their own department.
+        if (($departmentIds = $request->user()->restrictedDepartmentIds()) !== null) {
+            $query->whereIn('department_id', $departmentIds);
+        }
+
         if ($search = trim((string) $request->input('search', ''))) {
             $query->where(function ($q) use ($search) {
                 $q->where('first_name', 'like', "%{$search}%")
@@ -115,6 +140,12 @@ class StaffController extends Controller
         } elseif ($request->input('access') === 'without') {
             $query->whereNull('user_id');
         }
+
+        // Summary numbers follow the same department limit as the list.
+        $scoped = fn () => HrProfile::query()->when(
+            $request->user()->restrictedDepartmentIds() !== null,
+            fn ($q) => $q->whereIn('department_id', $request->user()->restrictedDepartmentIds())
+        );
 
         $perPage = min((int) $request->input('per_page', 15), 100);
         $page = $query->orderBy('first_name')->orderBy('last_name')->paginate($perPage);
@@ -142,9 +173,9 @@ class StaffController extends Controller
 
         return response()->json([
             'summary' => [
-                'total' => HrProfile::count(),
-                'with_access' => HrProfile::whereNotNull('user_id')->count(),
-                'without_access' => HrProfile::whereNull('user_id')->count(),
+                'total' => $scoped()->count(),
+                'with_access' => $scoped()->whereNotNull('user_id')->count(),
+                'without_access' => $scoped()->whereNull('user_id')->count(),
             ],
             'employees' => $page,
         ]);
@@ -223,7 +254,9 @@ class StaffController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $user = User::with('roles')->where('role', '!=', 'student')->findOrFail($id);
+        $query = User::with('roles')->where('role', '!=', 'student');
+        $this->limitToDepartments($query, $request->user());
+        $user = $query->findOrFail($id);
         return response()->json($user);
     }
 
