@@ -25,6 +25,7 @@ class RolePermissionSeeder extends Seeder
         'HOD' => [
             'dashboard'     => ['view'],
             'students'      => ['view', 'update'],
+            'courses'       => ['view'],
             'staff'         => ['view'],
             'registrations' => ['view', 'approve', 'reject'],
             'results'       => ['view', 'publish', 'reject'],

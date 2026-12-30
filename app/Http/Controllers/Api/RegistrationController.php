@@ -170,6 +170,10 @@ class RegistrationController extends Controller
         $registration = Registration::with(['academicQualifications', 'payments', 'documents', 'user'])
             ->findOrFail($id);
 
+        if (!$request->user()->managesProgram($registration->program_id)) {
+            return response()->json(['message' => 'This student is not in your department'], 403);
+        }
+
         // Check authorization
         if ($request->user()->isStudent() && $registration->user_id !== $request->user()->id) {
             return response()->json(['message' => 'Unauthorized'], 403);
@@ -182,6 +186,10 @@ class RegistrationController extends Controller
     public function approve(Request $request, $id)
     {
         $registration = Registration::findOrFail($id);
+
+        if (!$request->user()->managesProgram($registration->program_id)) {
+            return response()->json(['message' => 'This student is not in your department'], 403);
+        }
 
         try {
             $result = $this->approveOne($registration);
@@ -207,6 +215,10 @@ class RegistrationController extends Controller
 
         $registration = Registration::findOrFail($id);
 
+        if (!$request->user()->managesProgram($registration->program_id)) {
+            return response()->json(['message' => 'This student is not in your department'], 403);
+        }
+
         try {
             $this->rejectOne($registration, $validated['reason']);
         } catch (\DomainException $e) {
@@ -226,6 +238,10 @@ class RegistrationController extends Controller
     public function update(Request $request, $id)
     {
         $registration = Registration::findOrFail($id);
+
+        if (!$request->user()->managesProgram($registration->program_id)) {
+            return response()->json(['message' => 'This student is not in your department'], 403);
+        }
 
         $validated = $request->validate([
             'first_name' => 'sometimes|nullable|string|max:255',
@@ -269,6 +285,10 @@ class RegistrationController extends Controller
     public function destroy(Request $request, $id)
     {
         $registration = Registration::findOrFail($id);
+
+        if (!$request->user()->managesProgram($registration->program_id)) {
+            return response()->json(['message' => 'This student is not in your department'], 403);
+        }
 
         try {
             $this->deleteOne($registration);
@@ -397,8 +417,18 @@ class RegistrationController extends Controller
 
         $registrations = Registration::whereIn('id', $validated['ids'])->orderBy('id')->get();
 
-        foreach (array_diff($validated['ids'], $registrations->pluck('id')->all()) as $missingId) {
+        $existingIds = $registrations->pluck('id')->all();
+
+        // Heads of department can only act on their own department's students.
+        $outside = $registrations->reject(fn ($r) => $user->managesProgram($r->program_id));
+        $registrations = $registrations->reject(fn ($r) => $outside->contains('id', $r->id))->values();
+
+        foreach (array_diff($validated['ids'], $existingIds) as $missingId) {
             $results[] = ['id' => $missingId, 'name' => "Registration #{$missingId}", 'ok' => false, 'message' => 'Not found (it may already have been deleted).'];
+        }
+
+        foreach ($outside as $o) {
+            $results[] = ['id' => $o->id, 'name' => trim("{$o->first_name} {$o->last_name}"), 'ok' => false, 'message' => 'Not in your department.'];
         }
 
         foreach ($registrations as $registration) {

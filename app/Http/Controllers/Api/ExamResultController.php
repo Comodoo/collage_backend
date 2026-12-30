@@ -184,21 +184,22 @@ class ExamResultController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
-        $programId = (int) $request->validate(['program_id' => 'required|integer'])['program_id'];
+        $programId = (int) ($request->validate(['program_id' => 'nullable|integer'])['program_id'] ?? 0);
 
-        $intakes = \App\Models\Registration::where('program_id', $programId)->whereNotNull('user_id')
+        $intakes = \App\Models\Registration::when($programId, fn ($q) => $q->where('program_id', $programId))->whereNotNull('user_id')
             ->whereNotNull('intake')->where('intake', '!=', '')->distinct()->orderBy('intake')->pluck('intake');
 
-        $years = CourseOffering::whereHas('course', fn ($q) => $q->where('program_id', $programId))
+        $years = CourseOffering::when($programId, fn ($q) => $q->whereHas('course', fn ($c) => $c->where('program_id', $programId)))
             ->distinct()->orderByDesc('academic_year')->pluck('academic_year');
 
         return response()->json(['intakes' => $intakes, 'academic_years' => $years]);
     }
 
     /**
-     * Result sheet for printing: one row per student, one column per course, with the module
-     * performance summary. Filters: program (required), intake, student year, semester, academic year,
-     * which score to show, and whether unpublished results are included.
+     * Result sheets for printing: one sheet per program, one row per student, one column per course,
+     * with the module performance summary. Filters: program (or all programs, optionally within a
+     * department), intake, student year, semester, academic year, which score to show, and whether
+     * unpublished results are included.
      */
     public function broadsheet(Request $request)
     {
@@ -207,7 +208,8 @@ class ExamResultController extends Controller
         }
 
         $data = $request->validate([
-            'program_id' => 'required|integer|exists:programs,id',
+            'program_id' => 'nullable|integer|exists:programs,id',
+            'department_id' => 'nullable|integer',
             'intake' => 'nullable|string|max:255',
             'year' => 'nullable|integer|min:1|max:10',
             'semester' => 'nullable|in:1,2',
@@ -216,15 +218,37 @@ class ExamResultController extends Controller
             'include' => 'nullable|in:published,all',
         ]);
 
-        $program = \App\Models\Program::with('department')->findOrFail($data['program_id']);
         $allowed = $request->user()->restrictedDepartmentIds();
-        if ($allowed !== null && !in_array((int) $program->department_id, $allowed, true)) {
+
+        $programs = \App\Models\Program::with('department')
+            ->when(!empty($data['program_id']), fn ($q) => $q->where('id', $data['program_id']))
+            ->when(!empty($data['department_id']), fn ($q) => $q->where('department_id', $data['department_id']))
+            ->when($allowed !== null, fn ($q) => $q->whereIn('department_id', $allowed))
+            ->orderBy('name')->get();
+
+        if (!empty($data['program_id']) && $programs->isEmpty()) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        $sheets = [];
+        foreach ($programs as $program) {
+            $sheet = $this->buildSheet($program, $data);
+            // When printing everything, programs without students are left out.
+            if (empty($data['program_id']) && $sheet['sit_status']['total'] === 0) {
+                continue;
+            }
+            $sheets[] = $sheet;
+        }
+
+        return response()->json(['sheets' => $sheets]);
+    }
+
+    private function buildSheet(\App\Models\Program $program, array $data): array
+    {
         $component = $data['component'] ?? 'total';
         $column = ['cat1' => 'cat1_score', 'cat2' => 'cat2_score', 'assignment' => 'assignment_score', 'final' => 'final_exam_score', 'total' => 'total_score'][$component];
         $semester = $data['semester'] ?? null;
+        $publishedOnly = ($data['include'] ?? 'published') === 'published';
 
         $students = \App\Models\Registration::where('status', 'approved')->whereNotNull('user_id')
             ->where('program_id', $program->id)
@@ -232,18 +256,24 @@ class ExamResultController extends Controller
             ->when(!empty($data['year']), fn ($q) => $q->where('current_year', $data['year']))
             ->orderBy('last_name')->orderBy('first_name')->get();
 
-        $results = ExamResult::with('courseOffering.course')
+        // Results are found through the students, so they show whatever the course is linked to.
+        $base = ExamResult::with('courseOffering.course')
             ->whereIn('student_id', $students->pluck('user_id'))
-            ->when(($data['include'] ?? 'published') === 'published', fn ($q) => $q->where('status', ExamResult::STATUS_PUBLISHED))
-            ->whereHas('courseOffering', function ($q) use ($data, $semester, $program) {
-                $q->whereHas('course', fn ($c) => $c->where('program_id', $program->id))
-                    ->when(!empty($data['academic_year']), fn ($o) => $o->where('academic_year', $data['academic_year']))
+            ->whereHas('courseOffering', function ($q) use ($data, $semester) {
+                $q->when(!empty($data['academic_year']), fn ($o) => $o->where('academic_year', $data['academic_year']))
                     ->when($semester, fn ($o) => $o->where('semester', $semester === '1' ? 'first' : 'second'));
-            })
-            ->orderBy('created_at')->get();
+            });
+
+        $hiddenUnpublished = $publishedOnly
+            ? (clone $base)->where('status', '!=', ExamResult::STATUS_PUBLISHED)->count()
+            : 0;
+
+        $results = $publishedOnly
+            ? (clone $base)->where('status', ExamResult::STATUS_PUBLISHED)->orderBy('created_at')->get()
+            : $base->orderBy('created_at')->get();
 
         // Columns: the courses that have results in this selection.
-        $courses = $results->map(fn ($r) => $r->courseOffering->course)->unique('id')->sortBy('code')->values();
+        $courses = $results->map(fn ($r) => $r->courseOffering->course)->filter()->unique('id')->sortBy('code')->values();
 
         // student -> course -> value (a later result for the same course wins).
         $matrix = [];
@@ -296,10 +326,10 @@ class ExamResultController extends Controller
 
         $totalSit = $modules->sum('sit');
         $totalPass = $modules->sum('pass');
-        $isMale = fn ($g) => in_array(mb_strtolower((string) $g), ['male', 'm'], true);
-        $isFemale = fn ($g) => in_array(mb_strtolower((string) $g), ['female', 'f'], true);
+        $gender = fn ($g) => str_starts_with(mb_strtolower(trim((string) $g)), 'f') ? 'f' : (str_starts_with(mb_strtolower(trim((string) $g)), 'm') ? 'm' : null);
+        $counts = collect($rows)->countBy(fn ($r) => $gender($r['gender']) ?? 'x');
 
-        return response()->json([
+        return [
             'meta' => [
                 'program' => $program->name,
                 'department' => $program->department?->name,
@@ -314,17 +344,20 @@ class ExamResultController extends Controller
             'rows' => $rows,
             'modules' => $modules,
             'sit_status' => [
-                'male' => collect($rows)->filter(fn ($r) => $isMale($r['gender']))->count(),
-                'female' => collect($rows)->filter(fn ($r) => $isFemale($r['gender']))->count(),
+                'male' => (int) ($counts['m'] ?? 0),
+                'female' => (int) ($counts['f'] ?? 0),
+                'unknown' => (int) ($counts['x'] ?? 0),
                 'total' => count($rows),
             ],
             'overall' => [
                 'pass_pct' => $totalSit ? round($totalPass * 100 / $totalSit, 1) : 0,
                 'fail_pct' => $totalSit ? round(($totalSit - $totalPass) * 100 / $totalSit, 1) : 0,
             ],
-        ]);
+            'hidden_unpublished' => $hiddenUnpublished,
+        ];
     }
 
+    /** Grading key printed on the result sheet: A 80-100, B 65-79, C 50-64, D 40-49, F 0-39. */
     private function sheetGrade(float $score): string
     {
         return ExamResult::calculateGrade($score)['grade'];
@@ -333,6 +366,10 @@ class ExamResultController extends Controller
     public function show(Request $request, $id)
     {
         $result = ExamResult::with(['student', 'courseOffering.course', 'recorder', 'submitter', 'reviewer'])->findOrFail($id);
+
+        if (!$this->inDepartment($request->user(), $result)) {
+            return response()->json(['message' => 'This result is not in your department'], 403);
+        }
 
         if ($request->user()->isStudent()) {
             if ($result->student_id !== $request->user()->id || $result->status !== ExamResult::STATUS_PUBLISHED) {
@@ -350,6 +387,10 @@ class ExamResultController extends Controller
     public function update(Request $request, $id)
     {
         $result = ExamResult::findOrFail($id);
+
+        if (!$this->inDepartment($request->user(), $result)) {
+            return response()->json(['message' => 'This result is not in your department'], 403);
+        }
 
         if (!$this->canEdit($request->user(), $result)) {
             return response()->json(['message' => 'Unauthorized'], 403);
@@ -451,6 +492,10 @@ class ExamResultController extends Controller
     {
         $result = ExamResult::findOrFail($id);
 
+        if (!$this->inDepartment($request->user(), $result)) {
+            return response()->json(['message' => 'This result is not in your department'], 403);
+        }
+
         if (!$request->user()->isAdmin() && !$request->user()->canAction('results', 'publish')) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
@@ -479,6 +524,10 @@ class ExamResultController extends Controller
     public function reject(Request $request, $id)
     {
         $result = ExamResult::findOrFail($id);
+
+        if (!$this->inDepartment($request->user(), $result)) {
+            return response()->json(['message' => 'This result is not in your department'], 403);
+        }
 
         if (!$request->user()->isAdmin() && !$request->user()->canAction('results', 'reject')) {
             return response()->json(['message' => 'Unauthorized'], 403);
@@ -510,6 +559,13 @@ class ExamResultController extends Controller
     {
         $targetStudentId = $studentId ?? $request->user()->id;
 
+        if ($studentId && !$request->user()->isStudent() && $request->user()->restrictedDepartmentIds() !== null) {
+            $program = \App\Models\Registration::where('user_id', $studentId)->value('program_id');
+            if (!$request->user()->managesProgram($program)) {
+                return response()->json(['message' => 'This student is not in your department'], 403);
+            }
+        }
+
         if ($studentId && $request->user()->isStudent() && $studentId != $request->user()->id) {
             return response()->json(['message' => 'Unauthorized'], 403);
         }
@@ -539,12 +595,23 @@ class ExamResultController extends Controller
             return response()->json(['message' => 'Unauthorized'], 403);
         }
 
+        $offering = CourseOffering::with('course')->findOrFail($courseOfferingId);
+        if (!$request->user()->managesDepartment($offering->course?->department_id)) {
+            return response()->json(['message' => 'This course is not in your department'], 403);
+        }
+
         $results = ExamResult::with('student')
             ->where('course_offering_id', $courseOfferingId)
             ->orderBy('created_at', 'desc')
             ->get();
 
         return response()->json($results);
+    }
+
+    /** Heads of department only work with results of their own department's courses. */
+    private function inDepartment($user, ExamResult $result): bool
+    {
+        return $user->managesDepartment($result->courseOffering?->course?->department_id);
     }
 
     private function canEdit($user, ExamResult $result): bool

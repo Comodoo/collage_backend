@@ -102,6 +102,18 @@ class User extends Authenticatable
      */
     public function restrictedDepartmentIds(): ?array
     {
+        if ($this->departmentScope !== false) {
+            return $this->departmentScope;
+        }
+
+        return $this->departmentScope = $this->loadDepartmentScope();
+    }
+
+    /** @var array<int, int>|null|false false = not loaded yet */
+    protected array|null|false $departmentScope = false;
+
+    private function loadDepartmentScope(): ?array
+    {
         $roleIds = $this->roles()->pluck('roles.id')->all();
 
         if (!in_array('HOD', $roleIds, true) || array_intersect($roleIds, ['ADMIN', 'EXAM_OFFICER'])) {
@@ -109,6 +121,23 @@ class User extends Authenticatable
         }
 
         return Department::where('head_user_id', $this->id)->pluck('id')->map(fn ($id) => (int) $id)->all();
+    }
+
+    /** Whether this user may work with a program (always true unless limited to a department). */
+    public function managesProgram($programId): bool
+    {
+        $ids = $this->restrictedDepartmentIds();
+
+        return $ids === null
+            || ($programId && Program::where('id', $programId)->whereIn('department_id', $ids)->exists());
+    }
+
+    /** Whether this user may work with a department (always true unless limited to one). */
+    public function managesDepartment($departmentId): bool
+    {
+        $ids = $this->restrictedDepartmentIds();
+
+        return $ids === null || in_array((int) $departmentId, $ids, true);
     }
 
     public function isInstructor()

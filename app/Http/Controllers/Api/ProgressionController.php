@@ -38,6 +38,10 @@ class ProgressionController extends Controller
             'intake' => 'nullable|string|max:255',
         ]);
 
+        if (!$request->user()->managesProgram($data['program_id'])) {
+            return response()->json(['message' => 'This program is not in your department'], 403);
+        }
+
         $program = Program::findOrFail($data['program_id']);
 
         $registrations = Registration::where('status', 'approved')
@@ -108,6 +112,10 @@ class ProgressionController extends Controller
             'reason' => 'nullable|string|max:255',
             'intake' => 'nullable|string|max:255',
         ]);
+
+        if (!$request->user()->managesProgram($data['program_id'])) {
+            return response()->json(['message' => 'This program is not in your department'], 403);
+        }
 
         $program = Program::findOrFail($data['program_id']);
         $duration = (int) $program->duration;
@@ -225,7 +233,9 @@ class ProgressionController extends Controller
 
         $registrations = Registration::with('program')
             ->where('status', 'approved')->whereNotNull('user_id')
-            ->whereIn('id', $data['ids'])->get();
+            ->whereIn('id', $data['ids'])
+            ->when($request->user()->restrictedDepartmentIds() !== null, fn ($q) => $q->whereIn('program_id', \App\Models\Program::whereIn('department_id', $request->user()->restrictedDepartmentIds())->select('id')))
+            ->get();
 
         $report = [];
         foreach (collect($data['ids'])->diff($registrations->pluck('id')) as $missing) {
@@ -276,6 +286,11 @@ class ProgressionController extends Controller
     public function history(Request $request)
     {
         $request->validate(['registration_id' => 'required|integer']);
+
+        $owner = Registration::find($request->registration_id);
+        if ($owner && !$request->user()->managesProgram($owner->program_id)) {
+            return response()->json(['message' => 'This student is not in your department'], 403);
+        }
 
         $rows = StudentProgression::with('performer')
             ->where('registration_id', $request->registration_id)

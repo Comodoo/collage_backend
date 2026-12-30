@@ -27,6 +27,11 @@ class ProgramController extends Controller
             $programs = $programs->where('department_id', (int) $request->department_id)->values();
         }
 
+        // Public list, but a logged-in head of department only sees their own department.
+        if (($ids = $request->user('sanctum')?->restrictedDepartmentIds()) !== null) {
+            $programs = $programs->whereIn('department_id', $ids)->values();
+        }
+
         return response()->json($programs);
     }
 
@@ -93,13 +98,17 @@ class ProgramController extends Controller
         return response()->json(['message' => 'Program deleted successfully']);
     }
 
-    public function departments()
+    public function departments(Request $request)
     {
         $version = (int) Cache::get('reference.departments.version', 1);
 
         $departments = Cache::remember("reference.departments.{$version}", 600, function () {
             return Department::where('is_active', true)->orderBy('name')->get();
         });
+
+        if (($ids = $request->user('sanctum')?->restrictedDepartmentIds()) !== null) {
+            $departments = $departments->whereIn('id', $ids)->values();
+        }
 
         return response()->json($departments);
     }
